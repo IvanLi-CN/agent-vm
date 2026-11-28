@@ -78,7 +78,13 @@ func recoveryScopeDir(directory, path string) bool {
 	if err != nil {
 		return false
 	}
-	return relative == "rqlite-recovery"
+	if relative == "rqlite-recovery" {
+		return true
+	}
+	// Recovery points live under rqlite-recovery/point-<id>/. Match the whole
+	// subtree: an exact match would skip the material the deployment account
+	// must own and abandon the handoff half-applied.
+	return strings.HasPrefix(relative, "rqlite-recovery"+string(filepath.Separator))
 }
 
 // recoveryScopeFile reports whether a file directly under the recovery root is
@@ -87,6 +93,9 @@ func recoveryScopeFile(directory, path string) bool {
 	relative, err := filepath.Rel(directory, path)
 	if err != nil {
 		return false
+	}
+	if head := strings.SplitN(relative, string(filepath.Separator), 2)[0]; head == "rqlite-recovery" {
+		return true
 	}
 	base := filepath.Base(relative)
 	return strings.HasPrefix(base, "migration-") && strings.HasSuffix(base, ".sqlite3")

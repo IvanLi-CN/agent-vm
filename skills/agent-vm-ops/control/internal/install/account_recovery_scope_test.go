@@ -26,4 +26,15 @@ func TestRecoveryScopeSkipsHistoricalBackups(t *testing.T) {
 	if recoveryScopeFile(root, filepath.Join(root, "deployd.json.backup")) {
 		t.Fatal("config backup should be out of scope")
 	}
+	// Recovery points live below rqlite-recovery/point-<id>/. Scanning the
+	// top-level directory alone would leave their contents owned by root.
+	point := filepath.Join(root, "rqlite-recovery", "point-example")
+	if !recoveryScopeDir(root, point) {
+		t.Fatal("recovery point directory should be in scope")
+	}
+	for _, name := range []string{"point.json", "snapshot.sqlite3"} {
+		if !recoveryScopeFile(root, filepath.Join(point, name)) {
+			t.Fatalf("%s should be in scope", name)
+		}
+	}
 }
