@@ -46,3 +46,49 @@ func TestCompleteGlobalTaskTotalsIncludeZerosWithoutMaskingFailure(t *testing.T)
 		t.Fatal("missing audit invented zero failures")
 	}
 }
+
+// The Incus image directory is readable only by root on a provisioned host, so
+// the service account gets EACCES. The row must still report capacity from the
+// readable pool ancestor while keeping the documented mountpoint label, because
+// the dashboard filters on that exact string.
+func TestImagePoolLabelSurvivesAnUnreadablePath(t *testing.T) {
+	if ImagePoolPath != "/var/lib/incus/images" {
+		t.Fatalf("image pool label changed: %q", ImagePoolPath)
+	}
+	rows := Filesystems(ImagePoolPath)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %#v", rows)
+	}
+	if rows[0]["mountpoint"] != ImagePoolPath {
+		t.Fatalf("mountpoint = %#v, want %q", rows[0]["mountpoint"], ImagePoolPath)
+	}
+	// Assert the contract, not the host: either the probe reads the real path or
+	// it falls back to a readable ancestor, and in both cases the label is the
+	// configured one. Capacity is only present when a filesystem was readable.
+	if rows[0]["up"] == true {
+		for _, name := range []string{"size_bytes", "used_bytes", "available_bytes"} {
+			if _, ok := rows[0][name]; !ok {
+				t.Fatalf("up row is missing %s: %#v", name, rows[0])
+			}
+		}
+	}
+	metrics := MetricsForSnapshot("capacity", map[string]any{"up": true, "filesystems": rows})
+	if !strings.Contains(metrics["agent_vm_filesystem_up"], `mountpoint="`+ImagePoolPath+`"`) {
+		t.Fatalf("image pool metric label missing: %#v", metrics["agent_vm_filesystem_up"])
+	}
+}
+
+// A directory the account cannot traverse still has a measurable filesystem in
+// its readable ancestor; a path that does not exist must stay failed so the row
+// never invents capacity.
+func TestFilesystemRowKeepsMissingPathDown(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "does-not-exist")
+	rows := Filesystems(missing)
+	if len(rows) != 1 || rows[0]["up"] != false {
+		t.Fatalf("missing path reported capacity: %#v", rows)
+	}
+	if _, ok := rows[0]["size_bytes"]; ok {
+		t.Fatalf("missing path invented size: %#v", rows[0])
+	}
+}

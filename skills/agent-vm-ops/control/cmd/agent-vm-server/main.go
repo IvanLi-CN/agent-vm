@@ -152,6 +152,15 @@ func serve(args []string) error {
 		if err != nil {
 			return fmt.Errorf("lock upload staging: %w", err)
 		}
+		// The staging directory is created here, under the same resource lock the
+		// upload path takes, so the capacity probe and the write path never see a
+		// missing directory or a directory the service account cannot use. The
+		// account override above points it at runtime home on the live host, and
+		// that directory is not provisioned by tmpfiles.
+		if createErr := ensureUploadStagingDirectory(cfg.Management.Upload.StagingPath); createErr != nil {
+			_ = stagingLock.Close()
+			return fmt.Errorf("prepare upload staging: %w", createErr)
+		}
 		cleanupErr := webadmin.CleanupUploadStaging(cfg.Management.Upload.StagingPath)
 		closeErr := stagingLock.Close()
 		if cleanupErr != nil {
@@ -336,12 +345,54 @@ func web(args []string) error {
 	return errors.New("management web command is retired; use agent-vm-server serve")
 }
 
-func availableStagingBytes(path string) (int64, error) {
+// ensureUploadStagingDirectory creates the configured staging directory with
+// mode 0700 and verifies the private, service-owned contract the upload path
+// requires. Callers hold the image-staging resource lock.
+func ensureUploadStagingDirectory(path string) error {
 	if path == "" {
-		return 0, errors.New("staging path is empty")
+		return nil
+	}
+	if !filepath.IsAbs(path) {
+		return errors.New("upload staging path is not absolute")
+	}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	// MkdirAll leaves an existing directory's mode alone and applies the umask
+	// to a fresh one; pin the private mode the upload path verifies.
+	if err := os.Chmod(path, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || info.Mode().Perm()&0o077 != 0 || !ok || uint64(stat.Uid) != uint64(os.Geteuid()) {
+		return errors.New("upload staging path is not a private directory owned by the service")
+	}
+	return nil
+}
+
+// availableStagingBytes probes the filesystem that backs the upload staging
+// directory.
+func availableStagingBytes(path string) (int64, error) {
+	return availableStagingBytesFor(path, uint32(os.Geteuid()))
+}
+
+// availableStagingBytesFor resolves and measures the staging filesystem for an
+// expected effective user. A missing staging directory is not a probe failure:
+// startup creates it, but a configured path can also be provisioned later, and
+// the capacity gate must stay reportable in the meantime. The probe still fails
+// closed on a symlink, a non-directory, a directory owned by another user, or
+// any probe error other than a missing path.
+func availableStagingBytesFor(path string, euid uint32) (int64, error) {
+	target, err := stagingFilesystemTarget(path, euid)
+	if err != nil {
+		return 0, err
 	}
 	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil {
+	if err := unix.Statfs(target, &stat); err != nil {
 		return 0, err
 	}
 	if stat.Bavail < 0 || stat.Bsize < 0 || uint64(stat.Bavail) > uint64(^uint64(0))/uint64(stat.Bsize) {
@@ -352,6 +403,46 @@ func availableStagingBytes(path string) (int64, error) {
 		return 0, errors.New("staging capacity exceeds int64")
 	}
 	return int64(bytes), nil
+}
+
+// stagingFilesystemTarget returns the existing directory whose filesystem
+// backs path. The staging directory itself must be a real directory owned by
+// the effective user. When it is missing, the nearest existing ancestor is used
+// instead; each existing component that is inspected must be a real directory,
+// so a planted symlink or file still fails closed. Ancestor ownership is not
+// required because a readable ancestor's capacity is a filesystem property,
+// not a substitute for the write path's own ownership check.
+func stagingFilesystemTarget(path string, euid uint32) (string, error) {
+	if path == "" {
+		return "", errors.New("staging path is empty")
+	}
+	if !filepath.IsAbs(path) {
+		return "", errors.New("staging path is not absolute")
+	}
+	expected := filepath.Clean(path)
+	for target := expected; ; {
+		info, err := os.Lstat(target)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+				return "", fmt.Errorf("staging path %s is not a directory", target)
+			}
+			if target == expected {
+				stat, ok := info.Sys().(*syscall.Stat_t)
+				if !ok || uint64(stat.Uid) != uint64(euid) {
+					return "", fmt.Errorf("staging path %s is not owned by the service account", target)
+				}
+			}
+			return target, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(target)
+		if parent == target {
+			return "", err
+		}
+		target = parent
+	}
 }
 
 func request(args []string) error {
