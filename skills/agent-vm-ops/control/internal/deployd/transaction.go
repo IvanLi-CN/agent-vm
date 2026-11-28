@@ -417,7 +417,7 @@ func (manager *Manager) Activate(ctx context.Context, id string) (*store.Transac
 	if !ok || !target.ProcessUp || !target.ProcessReady || !target.ControllerOwned || target.ReleaseID != verifiedReleaseID || target.SourceRevision != verifiedSourceRevision || target.StateEpoch == "" || target.StateAuthority != verifiedAuthority {
 		return nil, failRollback(errors.New("candidate controller lease was not observed"))
 	}
-	if err := manager.waitForReady(ctx, id, transaction.TargetSlot); err != nil {
+	if err := manager.waitForReady(ctx, id, transaction.TargetSlot, readinessTarget{ReleaseID: verifiedReleaseID, SourceRevision: verifiedSourceRevision}); err != nil {
 		return nil, failRollback(err)
 	}
 	if err := manager.transitionAfterEffect(ctx, id, PhaseControllerHandoff, PhaseTrafficEnable, "controller_granted", map[string]any{"lease_id": lease.LeaseID, "term": lease.Term}); err != nil {
@@ -727,7 +727,7 @@ func (manager *Manager) Recover(ctx context.Context, id, action string) (*store.
 			_ = stopRenewal()
 			return nil, manager.effectFailure(parentContext, id, transaction.Phase, cause)
 		}
-		if err := manager.waitForReady(ctx, id, transaction.TargetSlot); err != nil {
+		if err := manager.waitForReady(ctx, id, transaction.TargetSlot, readinessTarget{ReleaseID: verifiedReleaseID, SourceRevision: verifiedSourceRevision}); err != nil {
 			return fail(fmt.Errorf("recovery finalize readiness was not verified: %w", err))
 		}
 		if err := manager.Runtime.EnableTraffic(ctx, transaction.TargetSlot); err != nil {
@@ -1079,7 +1079,7 @@ func (manager *Manager) CompleteForward(ctx context.Context, id, bundle string) 
 		_ = stopRenewal()
 		return nil, manager.effectFailure(parentContext, id, PhaseControllerHandoff, cause)
 	}
-	if err := manager.waitForReady(ctx, id, transaction.TargetSlot); err != nil {
+	if err := manager.waitForReady(ctx, id, transaction.TargetSlot, readinessTarget{ReleaseID: target.ReleaseID, SourceRevision: target.SourceRevision}); err != nil {
 		return fail(fmt.Errorf("forward recovery readiness was not verified: %w", err))
 	}
 	if err := manager.Runtime.EnableTraffic(ctx, transaction.TargetSlot); err != nil {
@@ -1238,8 +1238,26 @@ func (manager *Manager) ensureNoActiveTransaction(ctx context.Context) error {
 	return nil
 }
 
-func (manager *Manager) waitForReady(ctx context.Context, transactionID, slot string) error {
-	deadline := time.NewTimer(60 * time.Second)
+// readinessWaitTimeout bounds how long a freshly granted candidate controller
+// may take to reach business readiness before the handoff aborts.
+const readinessWaitTimeout = 60 * time.Second
+
+// readinessTarget is the release identity a slot must present while it waits
+// for business readiness. The zero value means the caller has no verified
+// candidate identity (active-controller renewal and rollback recovery), so only
+// the timeout applies there.
+type readinessTarget struct {
+	ReleaseID      string
+	SourceRevision string
+}
+
+// waitForReady waits for the slot to reach business readiness after it received
+// the controller role. A slot whose release identity disagrees with the
+// identity this transaction verified can never become ready for the handoff, so
+// that skew aborts immediately with both identities instead of consuming the
+// whole readiness window.
+func (manager *Manager) waitForReady(ctx context.Context, transactionID, slot string, expected readinessTarget) error {
+	deadline := time.NewTimer(readinessWaitTimeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -1252,6 +1270,9 @@ func (manager *Manager) waitForReady(ctx context.Context, transactionID, slot st
 		if !ok || !candidate.ProcessUp || !candidate.ProcessReady || !candidate.ControllerOwned {
 			return errors.New("candidate controller lease or process contract was lost")
 		}
+		if expected.ReleaseID != "" && ((candidate.ReleaseID != "" && candidate.ReleaseID != expected.ReleaseID) || (candidate.SourceRevision != "" && candidate.SourceRevision != expected.SourceRevision)) {
+			return fmt.Errorf("candidate slot %s is serving release %q (source revision %q) but this transaction verified release %q (source revision %q); controller handoff was aborted before readiness", slot, candidate.ReleaseID, candidate.SourceRevision, expected.ReleaseID, expected.SourceRevision)
+		}
 		if candidate.Ready {
 			return nil
 		}
@@ -1259,7 +1280,11 @@ func (manager *Manager) waitForReady(ctx context.Context, transactionID, slot st
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return errors.New("candidate slot did not become ready after controller handoff")
+			expectedRelease := expected.ReleaseID
+			if expectedRelease == "" {
+				expectedRelease = "unverified"
+			}
+			return fmt.Errorf("candidate slot %s did not become ready after controller handoff within %s: observed release %q, expected release %q, ready=%t", slot, readinessWaitTimeout, candidate.ReleaseID, expectedRelease, candidate.Ready)
 		case <-ticker.C:
 		}
 	}
@@ -1440,7 +1465,7 @@ func (manager *Manager) MaintainController(ctx context.Context) error {
 		return nil
 	}
 	readyContext, stopRenewal := manager.beginTransactionRenewal(ctx, lease)
-	readyErr := manager.waitForReady(readyContext, "", observation.ActiveSlot)
+	readyErr := manager.waitForReady(readyContext, "", observation.ActiveSlot, readinessTarget{})
 	var trafficErr error
 	if readyErr == nil {
 		trafficErr = manager.Runtime.EnableTraffic(readyContext, observation.ActiveSlot)
@@ -1821,7 +1846,7 @@ func (manager *Manager) rollback(ctx context.Context, transaction store.Transact
 	}
 	rollbackCtx := context.WithValue(ctx, rollbackStartKey{}, func() error { return manager.Store.ConsumeRollbackStart(ctx, transaction.ID) })
 	rollbackCtx = context.WithValue(rollbackCtx, rollbackReadyKey{}, func(waitCtx context.Context, slot string) error {
-		return manager.waitForReady(waitCtx, transaction.ID, slot)
+		return manager.waitForReady(waitCtx, transaction.ID, slot, readinessTarget{})
 	})
 	if preparer, ok := manager.Runtime.(interface {
 		PrepareRollback(context.Context, string, string, SlotObservation) error
@@ -1870,7 +1895,7 @@ func (manager *Manager) rollback(ctx context.Context, transaction store.Transact
 		fenceErr := manager.fenceSlots(ctx, errors.New("rollback did not reach a verified outcome"))
 		return fmt.Errorf("%w; %v", failureErr, fenceErr)
 	}
-	if err := manager.waitForReady(ctx, transaction.ID, transaction.PreviousSlot); err != nil {
+	if err := manager.waitForReady(ctx, transaction.ID, transaction.PreviousSlot, readinessTarget{}); err != nil {
 		failureErr := manager.failure(ctx, transaction.ID, PhaseRollback, &UncertainError{Cause: err})
 		fenceErr := manager.fenceSlots(ctx, errors.New("rollback readiness was not verified; controller roles were fenced"))
 		return fmt.Errorf("%w; %v", failureErr, fenceErr)
