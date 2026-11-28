@@ -1,6 +1,7 @@
 package observe
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -90,5 +91,46 @@ func TestFilesystemRowKeepsMissingPathDown(t *testing.T) {
 	}
 	if _, ok := rows[0]["size_bytes"]; ok {
 		t.Fatalf("missing path invented size: %#v", rows[0])
+	}
+}
+
+// A symlink whose target sits behind a directory the account cannot traverse
+// must still report capacity from the nearest readable ancestor. The live case
+// is /var/lib/incus/images -> .../custom/default_images where `custom` is 0700
+// root, so resolveLinkTarget fails and the probe has to fall back to the link's
+// own parent instead of reporting the row as down.
+func TestFilesystemRowFallsBackWhenLinkTargetIsUntraversable(t *testing.T) {
+	root := t.TempDir()
+	blocked := filepath.Join(root, "blocked")
+	if err := os.Mkdir(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(blocked, "inner")
+	if err := os.Mkdir(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "images")
+	if err := os.Symlink(inner, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(blocked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses the traversal denial this test needs")
+	}
+	rows := Filesystems(link)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %#v", rows)
+	}
+	if rows[0]["mountpoint"] != link {
+		t.Fatalf("mountpoint = %#v, want %q", rows[0]["mountpoint"], link)
+	}
+	if rows[0]["up"] != true {
+		t.Fatalf("untraversable link target reported the row as down: %#v", rows[0])
+	}
+	if bytes, ok := rows[0]["available_bytes"].(int64); !ok || bytes < 0 {
+		t.Fatalf("fallback did not report capacity: %#v", rows[0])
 	}
 }

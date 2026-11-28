@@ -66,7 +66,11 @@ func filesystemStat(path string) (unix.Statfs_t, bool) {
 	}
 	target, ok := resolveLinkTarget(path, filepath.Dir(path))
 	if !ok {
-		return unix.Statfs_t{}, false
+		// The link target itself may sit behind a directory the account cannot
+		// traverse (the Incus custom volume tree is 0700 root). The path's own
+		// parent is then the last place the probe can read, and its filesystem
+		// is the one the row is about.
+		target = filepath.Dir(path)
 	}
 	for directory := filepath.Dir(target); ; directory = filepath.Dir(directory) {
 		if info, err := os.Lstat(directory); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
