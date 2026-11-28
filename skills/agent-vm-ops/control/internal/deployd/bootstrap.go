@@ -102,7 +102,7 @@ func (manager *Manager) finishBootstrap(ctx context.Context, tx store.Transactio
 	parentContext := ctx
 	ctx, stopRenewal = manager.beginTransactionRenewal(ctx, lease)
 	defer stopRenewal()
-	if err := manager.waitForReady(ctx, id, "blue"); err != nil {
+	if err := manager.waitForReady(ctx, id, "blue", readinessTarget{ReleaseID: target.ReleaseID, SourceRevision: target.SourceRevision}); err != nil {
 		return fail(PhaseControllerHandoff, err)
 	}
 	if err := manager.transitionAfterEffect(ctx, id, PhaseControllerHandoff, PhaseTrafficEnable, "controller_granted", map[string]any{"term": lease.Term}); err != nil {

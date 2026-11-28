@@ -2100,3 +2100,122 @@ func TestReadOnlyStatusDoesNotReplacePublishedLatestObservation(t *testing.T) {
 		t.Fatalf("read-only status replaced published observation: %v", err)
 	}
 }
+
+// releaseSkewRuntime reports a candidate that holds the controller role while
+// still serving the previous release, which is what a standby slot does when a
+// transaction's staged bundle is not the release that slot is running.
+type releaseSkewRuntime struct {
+	*fakeRuntime
+	polls       atomic.Int32
+	skewAt      int32
+	skewRelease string
+}
+
+func (runtime *releaseSkewRuntime) Observe(ctx context.Context) (RuntimeSnapshot, error) {
+	snapshot, err := runtime.fakeRuntime.Observe(ctx)
+	if err != nil {
+		return snapshot, err
+	}
+	if runtime.fakeRuntime.observations["green"].ControllerOwned && runtime.polls.Add(1) >= runtime.skewAt {
+		if runtime.fakeRuntime.releaseIDs == nil {
+			runtime.fakeRuntime.releaseIDs = map[string]string{}
+		}
+		runtime.fakeRuntime.releaseIDs["green"] = runtime.skewRelease
+	}
+	return snapshot, nil
+}
+
+// slowCandidateRuntime reports a candidate that reaches business readiness only
+// after a few observations, which is the genuine warming-up case.
+type slowCandidateRuntime struct {
+	*fakeRuntime
+	polls   atomic.Int32
+	readyAt int32
+}
+
+func (runtime *slowCandidateRuntime) Observe(ctx context.Context) (RuntimeSnapshot, error) {
+	snapshot, err := runtime.fakeRuntime.Observe(ctx)
+	if err != nil {
+		return snapshot, err
+	}
+	candidate := snapshot.Slots["green"]
+	if !candidate.ControllerOwned || runtime.polls.Add(1) < runtime.readyAt {
+		return snapshot, nil
+	}
+	candidate.Ready = true
+	snapshot.Slots["green"] = candidate
+	runtime.fakeRuntime.observations["green"] = candidate
+	return snapshot, nil
+}
+
+func TestManagerFailsHandoffWhenCandidateReleaseSkewsFromVerifiedIdentity(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	database, err := store.Open(filepath.Join(t.TempDir(), "deployment.sqlite3"), 30*24*time.Hour, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	runtime := &releaseSkewRuntime{skewAt: 2, skewRelease: "release-standby-old", fakeRuntime: &fakeRuntime{active: "blue", observations: map[string]SlotObservation{
+		"blue":  {Slot: "blue", ProcessUp: true, ProcessReady: true, Ready: true, ControllerOwned: true},
+		"green": {Slot: "green", ProcessUp: true, ProcessReady: true, Ready: false},
+	}}}
+	manager := NewManager(database, runtime, time.Minute, func() time.Time { return now })
+	transaction, err := manager.Stage(context.Background(), "green", "/bundle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Verify(context.Background(), transaction.ID); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err = manager.Activate(context.Background(), transaction.ID)
+	elapsed := time.Since(started)
+	if err == nil {
+		t.Fatal("activation accepted a candidate serving a release that differs from the verified identity")
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("release skew consumed %s; the handoff must fail immediately: %v", elapsed, err)
+	}
+	if !strings.Contains(err.Error(), "release-standby-old") || !strings.Contains(err.Error(), "release-green") {
+		t.Fatalf("handoff error does not name both release identities: %v", err)
+	}
+	if strings.Contains(err.Error(), "did not become ready") {
+		t.Fatalf("release skew was reported as a readiness timeout: %v", err)
+	}
+	if runtime.observations["green"].ControllerOwned || runtime.observations["green"].TrafficAccepting || runtime.active != "blue" {
+		t.Fatalf("failed handoff left the candidate holding roles: active=%s green=%#v", runtime.active, runtime.observations["green"])
+	}
+}
+
+func TestManagerHandoffStillWaitsForSlowCandidateReadiness(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	database, err := store.Open(filepath.Join(t.TempDir(), "deployment.sqlite3"), 30*24*time.Hour, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	runtime := &slowCandidateRuntime{readyAt: 4, fakeRuntime: &fakeRuntime{active: "blue", observations: map[string]SlotObservation{
+		"blue":  {Slot: "blue", ProcessUp: true, ProcessReady: true, Ready: true, ControllerOwned: true},
+		"green": {Slot: "green", ProcessUp: true, ProcessReady: true, Ready: false},
+	}}}
+	manager := NewManager(database, runtime, time.Minute, func() time.Time { return now })
+	transaction, err := manager.Stage(context.Background(), "green", "/bundle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Verify(context.Background(), transaction.ID); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	transaction, err = manager.Activate(context.Background(), transaction.ID)
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("activation failed a candidate that became ready within the wait window: %v", err)
+	}
+	if elapsed < 150*time.Millisecond {
+		t.Fatalf("handoff returned in %s without waiting for readiness", elapsed)
+	}
+	if transaction.Phase != PhaseFinalize || transaction.State != "finalized" || runtime.active != "green" {
+		t.Fatalf("slow candidate did not complete activation: phase=%s state=%s active=%s", transaction.Phase, transaction.State, runtime.active)
+	}
+}
