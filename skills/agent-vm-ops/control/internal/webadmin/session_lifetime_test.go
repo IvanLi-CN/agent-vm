@@ -297,6 +297,25 @@ func TestSlidingSessionReissuesCookieOnTouch(t *testing.T) {
 	}
 }
 
+// assertClearedSessionCookie requires a cookie deletion that keeps the
+// security attributes of the cookie it replaces.
+func assertClearedSessionCookie(t *testing.T, cookies []*http.Cookie) {
+	t.Helper()
+	for _, cookie := range cookies {
+		if cookie.Name != managementSessionCookie {
+			continue
+		}
+		if cookie.Value != "" || cookie.MaxAge >= 0 {
+			t.Fatalf("cookie was not cleared: %#v", cookie)
+		}
+		if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
+			t.Fatalf("cleared cookie lost security attributes: %#v", cookie)
+		}
+		return
+	}
+	t.Fatalf("no session cookie in response: %#v", cookies)
+}
+
 // Logout revokes the session and clears the cookie.
 func TestLogoutRevokesSession(t *testing.T) {
 	harness := newSessionHarness(t, newSlidingConfig(t))
@@ -309,15 +328,7 @@ func TestLogoutRevokesSession(t *testing.T) {
 	if recorder.Code != http.StatusNoContent {
 		t.Fatalf("logout status = %d %s", recorder.Code, recorder.Body.String())
 	}
-	cleared := false
-	for _, cookie := range recorder.Result().Cookies() {
-		if cookie.Name == managementSessionCookie && cookie.MaxAge < 0 {
-			cleared = true
-		}
-	}
-	if !cleared {
-		t.Fatalf("logout did not clear the cookie: %#v", recorder.Result().Cookies())
-	}
+	assertClearedSessionCookie(t, recorder.Result().Cookies())
 	if code, _ := harness.get(t); code != http.StatusUnauthorized {
 		t.Fatalf("session survived logout: %d", code)
 	}
@@ -357,6 +368,7 @@ func TestRevokeAllSessionsIsScopedToPrincipal(t *testing.T) {
 	if body.Revoked != 1 {
 		t.Fatalf("revoked = %d, want only the caller's session", body.Revoked)
 	}
+	assertClearedSessionCookie(t, recorder.Result().Cookies())
 	survivor, err := harness.store.GetBrowserSession(context.Background(), otherDigest)
 	if err != nil || survivor == nil || survivor.RevokedAt != nil {
 		t.Fatalf("other principal session was revoked: %#v err=%v", survivor, err)

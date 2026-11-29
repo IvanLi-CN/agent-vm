@@ -162,7 +162,7 @@ export interface ManagedImage {
 
 export type OperationStatus = "awaiting_upload" | "queued" | "running" | "reconciling" | "succeeded" | "failed" | "outcome_unknown";
 export type OperationPhase = "queued" | "awaiting_upload" | "upload" | "integrity_check" | "image_import" | "suitability_check" | "reference_check" | "token_creation" | "token_revocation" | "native_action" | "reconciliation" | "cleanup" | "completed";
-export type ManagementAction = "image_name" | "restart" | "resize" | "release" | "destroy" | "pin" | "unpin" | "port_add" | "port_remove" | "image_import" | "default_image_select" | "image_retire" | "image_delete" | "drain_enter" | "reconcile" | "gc" | "token_create" | "token_revoke";
+export type ManagementAction = "image_name" | "restart" | "resize" | "release" | "destroy" | "pin" | "unpin" | "port_add" | "port_remove" | "image_import" | "default_image_select" | "image_retire" | "image_delete" | "drain_enter" | "reconcile" | "gc" | "token_create" | "token_revoke" | "session_logout" | "session_revoke_all";
 
 export interface SafeError {
   code: string;
@@ -182,7 +182,7 @@ export interface Operation {
   action: ManagementAction;
   status: OperationStatus;
   phase: OperationPhase;
-  target: { kind: "vm" | "image" | "image_catalog" | "system" | "token"; id: string };
+  target: { kind: "vm" | "image" | "image_catalog" | "system" | "token" | "management_session"; id: string };
   actor: AuditActor;
   reason?: string | null;
   created_at: string;
@@ -202,7 +202,7 @@ export interface AuditEvent {
   action: ManagementAction;
   actor: AuditActor;
   reason?: string | null;
-  target: { kind: "vm" | "image" | "image_catalog" | "system" | "token"; id: string };
+  target: { kind: "vm" | "image" | "image_catalog" | "system" | "token" | "management_session"; id: string };
   outcome: "accepted" | "rejected" | "succeeded" | "failed" | "outcome_unknown";
   phase: OperationPhase;
   occurred_at: string;

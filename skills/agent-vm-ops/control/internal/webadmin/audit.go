@@ -81,7 +81,7 @@ func (server *UnifiedServer) recordManagementAction(request *http.Request, princ
 		Action:     action,
 		Actor:      principal.actor(),
 		Target:     target,
-		Outcome:    "success",
+		Outcome:    "succeeded",
 		Phase:      "completed",
 		OccurredAt: server.now().Format(time.RFC3339Nano),
 	}

@@ -32,7 +32,7 @@ OIDC callback 兼容签发方返回的单值 `iss` 与 `scope`。存在 `iss` �
 | `management.oidc.client_secret` | 只用于授权码交换的受保护部署 secret；绝不写入仓库文件或日志。 |
 | `management.admin_principal` | 一个准确的 `(issuer, subject)` 管理员 allowlist 条目及其 capability；不得只配置邮箱或 group。 |
 | `management.session_ttl_seconds` | 固定寿命模式下浏览器会话的时长，60 到 3600 秒，默认 900 秒。未配置空闲时长时行为与此前完全一致。 |
-| `management.session_idle_ttl_seconds` | 可选。配置后启用滑动会话：会话在没有活动时于该时长后失效，活动会顺延空闲截止。上限 366 天。 |
+| `management.session_idle_ttl_seconds` | 可选。配置后启用滑动会话：会话在最后一次活动后至少存活该时长，并多保留至多一个触活节流窗，活动会顺延空闲截止。取值 60 秒到 366 天。 |
 | `management.session_absolute_ttl_seconds` | 启用滑动会话时必填，且不得小于空闲时长；自会话创建起的最长寿命，活动不能越过。上限 730 天。 |
 | `management.session_touch_interval_seconds` | 可选。触活节流窗，默认 900 秒，允许 0 表示每个请求都触活；不得大于空闲时长的一半。 |
 | `management.token_ttl_seconds` | Agent Token 的最大生命周期；每个 Token 仍有自己的过期和撤销状态。 |

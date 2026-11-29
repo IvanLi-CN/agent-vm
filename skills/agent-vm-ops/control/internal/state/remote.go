@@ -713,23 +713,10 @@ func (r *remoteBackend) ensureManagementSchema(ctx context.Context) error {
 		statements = append(statements, remoteStatement{query: statement})
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, marker := range []struct {
-		name    string
-		version int64
-	}{
-		{name: "legacy-agent-vm-core", version: 1},
-		{name: "managed-image-catalog", version: 1},
-		{name: "session-image-binding", version: 1},
-		{name: "management-operation-audit", version: 1},
-		{name: "oidc-return-path", version: 1},
-		{name: "principal-identity", version: 1},
-		{name: "token-revocation", version: 1},
-		{name: "vm-hold", version: 1},
-		{name: "browser-session-idle", version: 1},
-	} {
+	for _, marker := range managementStateMarkers {
 		statements = append(statements, remoteStatement{
 			query: "INSERT OR IGNORE INTO state_capabilities(name, version, created_at) VALUES(?, ?, ?)",
-			args:  []any{marker.name, marker.version, now},
+			args:  []any{marker.Name, marker.Version, now},
 		})
 	}
 	statements = append(statements,

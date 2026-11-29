@@ -45,7 +45,7 @@ export function stateLabel(state: string, locale: Locale): string {
 
 export function actionLabel(action: string, locale: Locale): string {
   const labels: Record<string, [string, string]> = {
-    restart: ["重启", "Restart"], resize: ["扩容", "Resize"], release: ["释放租约", "Release lease"], destroy: ["销毁", "Destroy"], pin: ["保留 VM", "Hold VM"], unpin: ["取消保留", "Clear hold"], port_add: ["添加端口", "Add port"], port_remove: ["移除端口", "Remove port"], image_name: ["镜像名称", "Image name"], image_import: ["导入镜像", "Import image"], default_image_select: ["切换默认镜像", "Select default image"], image_retire: ["退役镜像", "Retire image"], image_delete: ["删除镜像", "Delete image"], drain_enter: ["进入排空", "Enter drain"], reconcile: ["恢复核对", "Reconcile"], gc: ["回收缓存", "Garbage collect"], token_create: ["创建 Token", "Create token"], token_revoke: ["撤销 Token", "Revoke token"],
+    restart: ["重启", "Restart"], resize: ["扩容", "Resize"], release: ["释放租约", "Release lease"], destroy: ["销毁", "Destroy"], pin: ["保留 VM", "Hold VM"], unpin: ["取消保留", "Clear hold"], port_add: ["添加端口", "Add port"], port_remove: ["移除端口", "Remove port"], image_name: ["镜像名称", "Image name"], image_import: ["导入镜像", "Import image"], default_image_select: ["切换默认镜像", "Select default image"], image_retire: ["退役镜像", "Retire image"], image_delete: ["删除镜像", "Delete image"], drain_enter: ["进入排空", "Enter drain"], reconcile: ["恢复核对", "Reconcile"], gc: ["回收缓存", "Garbage collect"], token_create: ["创建 Token", "Create token"], token_revoke: ["撤销 Token", "Revoke token"], session_logout: ["退出登录", "Sign out"], session_revoke_all: ["撤销全部会话", "Revoke all sessions"],
   };
   return labels[action]?.[locale === "zh-CN" ? 0 : 1] ?? action;
 }
