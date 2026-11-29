@@ -61,6 +61,7 @@ export function ManagementAuthProvider({ children, enabled = isManagementApiEnab
     enabled,
     retry: false,
     staleTime: 30_000,
+    refetchInterval: 300_000,
   });
   const sessionRef = useRef<ManagementSession | null>(sessionQuery.data ?? null);
   useLayoutEffect(() => {

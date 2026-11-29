@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func validConfig() Config {
@@ -176,6 +177,81 @@ func TestLoadDerivesSlotScopedPathsWhenOmitted(t *testing.T) {
 	}
 	if loaded.Socket != "/run/agent-vm-native/green/control.sock" || loaded.MetricsDir != "/run/agent-vm-native/green/metrics" {
 		t.Fatalf("derived slot paths = socket:%q metrics:%q", loaded.Socket, loaded.MetricsDir)
+	}
+}
+
+func TestManagementSessionLifetimesAreBounded(t *testing.T) {
+	base := func() ManagementConfig {
+		return ManagementConfig{
+			Enabled: true, ExternalOrigin: "https://console.example",
+			OIDC:              OIDCConfig{Issuer: "https://issuer.example", ClientID: "client", ClientSecret: "secret", RedirectURI: "https://console.example/api/v1/auth/oidc/callback"},
+			AdminPrincipal:    AdminPrincipalConfig{Issuer: "https://issuer.example", Subject: "admin", Capabilities: []string{"read"}},
+			SessionTTLSeconds: 900,
+		}
+	}
+	touch := func(value int64) *int64 { return &value }
+
+	config := base()
+	config.SessionIdleTTLSeconds = 30 * 24 * 60 * 60
+	config.SessionAbsoluteTTLSeconds = 90 * 24 * 60 * 60
+	config.SessionTouchIntervalSeconds = touch(900)
+	if err := config.Validate(true); err != nil {
+		t.Fatalf("valid sliding config rejected: %v", err)
+	}
+	if window, sliding := config.SessionTouchWindow(); !sliding || window != 900*time.Second {
+		t.Fatalf("touch window = %s sliding=%v", window, sliding)
+	}
+
+	for name, mutate := range map[string]func(*ManagementConfig){
+		"idle without absolute": func(c *ManagementConfig) { c.SessionIdleTTLSeconds = 3600 },
+		"absolute below idle":   func(c *ManagementConfig) { c.SessionIdleTTLSeconds = 3600; c.SessionAbsoluteTTLSeconds = 1800 },
+		"idle above limit": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 367 * 24 * 60 * 60
+			c.SessionAbsoluteTTLSeconds = 400 * 24 * 60 * 60
+		},
+		"absolute above limit": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 3600
+			c.SessionAbsoluteTTLSeconds = 731 * 24 * 60 * 60
+		},
+		"touch above half idle": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 3600
+			c.SessionAbsoluteTTLSeconds = 7200
+			c.SessionTouchIntervalSeconds = touch(1801)
+		},
+		"negative touch": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 3600
+			c.SessionAbsoluteTTLSeconds = 7200
+			c.SessionTouchIntervalSeconds = touch(-1)
+		},
+		"absolute without idle": func(c *ManagementConfig) { c.SessionAbsoluteTTLSeconds = 7200 },
+		"touch without idle":    func(c *ManagementConfig) { c.SessionTouchIntervalSeconds = touch(60) },
+	} {
+		candidate := base()
+		mutate(&candidate)
+		if err := candidate.Validate(true); err == nil {
+			t.Errorf("%s: invalid lifetime accepted", name)
+		}
+	}
+
+	// An explicit zero touch window means "touch on every request".
+	always := base()
+	always.SessionIdleTTLSeconds = 3600
+	always.SessionAbsoluteTTLSeconds = 7200
+	always.SessionTouchIntervalSeconds = touch(0)
+	if err := always.Validate(true); err != nil {
+		t.Fatalf("zero touch window rejected: %v", err)
+	}
+	if window, sliding := always.SessionTouchWindow(); !sliding || window != 0 {
+		t.Fatalf("zero touch window = %s sliding=%v", window, sliding)
+	}
+
+	// The legacy fixed lifetime keeps working with no sliding fields.
+	legacy := base()
+	if err := legacy.Validate(true); err != nil {
+		t.Fatalf("legacy fixed config rejected: %v", err)
+	}
+	if _, sliding := legacy.SessionTouchWindow(); sliding {
+		t.Fatal("legacy config reported sliding sessions")
 	}
 }
 

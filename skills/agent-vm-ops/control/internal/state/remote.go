@@ -725,6 +725,7 @@ func (r *remoteBackend) ensureManagementSchema(ctx context.Context) error {
 		{name: "principal-identity", version: 1},
 		{name: "token-revocation", version: 1},
 		{name: "vm-hold", version: 1},
+		{name: "browser-session-idle", version: 1},
 	} {
 		statements = append(statements, remoteStatement{
 			query: "INSERT OR IGNORE INTO state_capabilities(name, version, created_at) VALUES(?, ?, ?)",

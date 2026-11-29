@@ -70,6 +70,26 @@ func recordRejectedManagementAudit(store *state.Store, clock func() time.Time, r
 	_ = store.RecordManagementAudit(ctx, audit)
 }
 
+// recordManagementAction writes an accepted session action to the audit trail.
+// It never fails the request: the action already took effect.
+func (server *UnifiedServer) recordManagementAction(request *http.Request, principal unifiedPrincipal, action string, target map[string]any) {
+	if server.Store == nil {
+		return
+	}
+	audit := state.ManagementAudit{
+		EventID:    uuid.NewString(),
+		Action:     action,
+		Actor:      principal.actor(),
+		Target:     target,
+		Outcome:    "success",
+		Phase:      "completed",
+		OccurredAt: server.now().Format(time.RFC3339Nano),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = server.Store.RecordManagementAudit(ctx, audit)
+}
+
 func rejectedActorKindForCode(code string) string {
 	switch code {
 	case "authentication_required":

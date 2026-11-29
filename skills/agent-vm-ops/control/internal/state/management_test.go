@@ -38,8 +38,17 @@ func TestManagementMigrationIsAdditiveAndSeedsLegacyDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(capabilities) != 8 {
+	if len(capabilities) != 9 {
 		t.Fatalf("capabilities = %#v", capabilities)
+	}
+	idleMarker := false
+	for _, capability := range capabilities {
+		if capability.Name == "browser-session-idle" && capability.Version == 1 {
+			idleMarker = true
+		}
+	}
+	if !idleMarker {
+		t.Fatalf("browser-session-idle marker missing: %#v", capabilities)
 	}
 	image, err := store.GetManagedImage(context.Background(), fingerprint)
 	if err != nil {

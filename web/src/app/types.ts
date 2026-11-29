@@ -11,6 +11,8 @@ export interface ManagementSession {
   capabilities: ManagementCapability[];
   csrf_token: string;
   expires_at: string;
+  absolute_expires_at?: string;
+  idle_ttl_seconds?: number;
 }
 
 export interface AgentToken {

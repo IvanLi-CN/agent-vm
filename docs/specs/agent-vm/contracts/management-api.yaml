@@ -171,6 +171,45 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /auth/logout:
+    post:
+      tags: [Session]
+      operationId: logoutManagementSession
+      security:
+        - browserSession: []
+      summary: End the current browser session
+      description: Revokes the presented browser session, clears the session cookie and records an audit entry. Requires the session cookie, the X-CSRF-Token header and the exact Origin. It carries no request body.
+      responses:
+        "204":
+          description: The session was revoked and the cookie cleared.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /auth/sessions/revoke-all:
+    post:
+      tags: [Session]
+      operationId: revokeAllManagementSessions
+      x-required-capabilities: [maintain_system]
+      security:
+        - browserSession: []
+      summary: Revoke every browser session of the administrator
+      description: Revokes every unrevoked browser session of the configured administrator principal, including the caller's own, and clears the current cookie. Requires the session cookie, the X-CSRF-Token header and the exact Origin. It carries no request body.
+      responses:
+        "200":
+          description: The number of revoked sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [revoked]
+                properties:
+                  revoked:
+                    type: integer
+                    minimum: 0
+        default:
+          $ref: "#/components/responses/Problem"
+
   /tokens:
     get:
       tags: [Tokens]
@@ -1133,6 +1172,11 @@ components:
         expires_at:
           type: string
           format: date-time
+          description: Idle deadline. While sliding sessions are configured this is the moment the session ends without further activity; it is extended by activity and never passes absolute_expires_at.
+        absolute_expires_at:
+          type: string
+          format: date-time
+          description: Present only when sliding sessions are configured. Hard lifetime bound computed from the session creation time and the active slot configuration; activity cannot pass it.
     Principal:
       type: object
       additionalProperties: false

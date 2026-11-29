@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"math/big"
 	"net/http"
@@ -269,7 +270,7 @@ func (auth *oidcAuthenticator) oidcCallback(c *gin.Context) {
 		auth.redirectLoginFailure(c.Writer, request, bindingCookieName, bindingValue)
 		return
 	}
-	expires := now.Add(time.Duration(auth.server.Config.SessionTTLSeconds) * time.Second)
+	expires, cookieLifetime := auth.loginDeadlines(now)
 	session := state.BrowserSession{
 		SessionDigest:    digestString(sessionRaw),
 		Issuer:           issuer,
@@ -283,7 +284,7 @@ func (auth *oidcAuthenticator) oidcCallback(c *gin.Context) {
 		auth.redirectLoginFailure(c.Writer, request, bindingCookieName, bindingValue)
 		return
 	}
-	http.SetCookie(c.Writer, &http.Cookie{Name: managementSessionCookie, Value: sessionRaw, Path: "/", MaxAge: int(auth.server.Config.SessionTTLSeconds), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(c.Writer, &http.Cookie{Name: managementSessionCookie, Value: sessionRaw, Path: "/", MaxAge: cookieLifetime, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 	auth.removeBinding(c.Writer, request, bindingCookieName, bindingValue)
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
@@ -325,10 +326,127 @@ func (auth *oidcAuthenticator) sessionFor(request *http.Request) (unifiedPrincip
 		return unifiedPrincipal{}, nil, newAPIError("authentication_required", "management session is not valid", http.StatusUnauthorized, "authentication", false, "")
 	}
 	expires, err := time.Parse(time.RFC3339Nano, session.ExpiresAt)
-	if err != nil || !expires.After(auth.server.now()) {
+	now := auth.server.now()
+	if err != nil || !expires.After(now) {
+		return unifiedPrincipal{}, nil, newAPIError("authentication_required", "management session has expired", http.StatusUnauthorized, "authentication", false, "")
+	}
+	// The absolute deadline is recomputed from the current configuration, so
+	// lowering it must end existing sessions even when their stored idle
+	// deadline still lies in the future.
+	absolute, err := auth.absoluteDeadline(session)
+	if err != nil {
+		return unifiedPrincipal{}, nil, newAPIError("authentication_required", "management session is not valid", http.StatusUnauthorized, "authentication", false, "")
+	}
+	if !absolute.IsZero() && !absolute.After(now) {
 		return unifiedPrincipal{}, nil, newAPIError("authentication_required", "management session has expired", http.StatusUnauthorized, "authentication", false, "")
 	}
 	return auth.server.actorFromSession(session), session, nil
+}
+
+// absoluteDeadline recomputes the hard lifetime bound of a session from its
+// creation time and the current slot configuration. Lowering the configured
+// absolute lifetime therefore applies to existing sessions immediately.
+func (auth *oidcAuthenticator) absoluteDeadline(session *state.BrowserSession) (time.Time, error) {
+	return auth.absoluteDeadlineFrom(session.CreatedAt)
+}
+
+func (auth *oidcAuthenticator) absoluteDeadlineFrom(createdAt string) (time.Time, error) {
+	created, err := time.Parse(time.RFC3339Nano, createdAt)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if auth.server.Config.SessionIdleTTLSeconds <= 0 {
+		return time.Time{}, nil
+	}
+	return created.Add(time.Duration(auth.server.Config.SessionAbsoluteTTLSeconds) * time.Second), nil
+}
+
+// loginDeadlines returns the stored idle deadline and the browser cookie
+// lifetime for a freshly created session. The cookie always outlives the idle
+// deadline so the server, not the browser, decides when the session ends.
+func (auth *oidcAuthenticator) loginDeadlines(now time.Time) (expires time.Time, cookieMaxAge int) {
+	if auth.server.Config.SessionIdleTTLSeconds <= 0 {
+		ttl := auth.server.Config.SessionTTLSeconds
+		return now.Add(time.Duration(ttl) * time.Second), int(ttl)
+	}
+	absolute, err := auth.absoluteDeadlineFrom(now.Format(time.RFC3339Nano))
+	if err != nil {
+		absolute = now
+	}
+	maxAge := int(absolute.Sub(now) / time.Second)
+	if maxAge < 1 {
+		maxAge = 1
+	}
+	return now.Add(time.Duration(auth.server.Config.SessionIdleTTLSeconds) * time.Second), maxAge
+}
+
+// logout ends the presented session and clears its cookie. The cookie is
+// cleared even when the revocation write fails, so a subsequent request cannot
+// silently reuse it.
+func (auth *oidcAuthenticator) logout(writer http.ResponseWriter, request *http.Request, principal unifiedPrincipal, session *state.BrowserSession) {
+	http.SetCookie(writer, &http.Cookie{Name: managementSessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	if err := auth.server.Store.RevokeBrowserSession(request.Context(), session.SessionDigest, auth.server.now().Format(time.RFC3339Nano)); err != nil {
+		slog.Warn("management session revocation failed", "error", err)
+		writeProblem(writer, newAPIError("state_unavailable", "management session could not be revoked", http.StatusServiceUnavailable, "authentication", true, ""))
+		return
+	}
+	auth.server.recordManagementAction(request, principal, "session_logout", map[string]any{"kind": "management_session", "id": "current"})
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+// revokeAllSessions ends every session of the administrator principal,
+// including the caller's own. The caller must authenticate again.
+func (auth *oidcAuthenticator) revokeAllSessions(writer http.ResponseWriter, request *http.Request, principal unifiedPrincipal) {
+	revoked, err := auth.server.Store.RevokeBrowserSessions(request.Context(), principal.Issuer, principal.Subject, auth.server.now().Format(time.RFC3339Nano))
+	if err != nil {
+		writeProblem(writer, newAPIError("state_unavailable", "management sessions could not be revoked", http.StatusServiceUnavailable, "authentication", true, ""))
+		return
+	}
+	http.SetCookie(writer, &http.Cookie{Name: managementSessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	auth.server.recordManagementAction(request, principal, "session_revoke_all", map[string]any{"kind": "management_session", "id": "all"})
+	writeJSON(writer, http.StatusOK, map[string]any{"revoked": revoked})
+}
+
+// touchSession extends the idle deadline of an already authenticated session
+// when its remaining time has fallen below the idle lifetime. The new deadline
+// carries one extra throttle window so a session always survives at least the
+// full idle lifetime after its last activity, and it never passes the absolute
+// deadline. Write failures are reported to the caller but never deny the
+// request: the next request retries the touch.
+func (auth *oidcAuthenticator) touchSession(request *http.Request, session *state.BrowserSession, now time.Time) (time.Time, bool) {
+	window, sliding := auth.server.Config.SessionTouchWindow()
+	if !sliding {
+		return time.Time{}, false
+	}
+	idle := time.Duration(auth.server.Config.SessionIdleTTLSeconds) * time.Second
+	remaining, err := time.Parse(time.RFC3339Nano, session.ExpiresAt)
+	if err != nil {
+		return time.Time{}, false
+	}
+	// Touch once less than a full idle lifetime remains, so the session always
+	// survives the whole idle lifetime after its last activity. The extra
+	// window written below then makes the next touch due exactly one throttle
+	// window later.
+	if remaining.Sub(now) >= idle {
+		return time.Time{}, false
+	}
+	absolute, err := auth.absoluteDeadline(session)
+	if err != nil {
+		return time.Time{}, false
+	}
+	target := now.Add(idle + window)
+	if target.After(absolute) {
+		target = absolute
+	}
+	if !target.After(remaining) {
+		return time.Time{}, false
+	}
+	if err := auth.server.Store.TouchBrowserSession(request.Context(), session.SessionDigest, target); err != nil {
+		slog.Warn("management session touch failed", "error", err)
+		return time.Time{}, false
+	}
+	session.ExpiresAt = target.UTC().Format(time.RFC3339Nano)
+	return target, true
 }
 
 func (auth *oidcAuthenticator) csrfToken(sessionDigest string) string {
