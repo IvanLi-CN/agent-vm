@@ -453,14 +453,17 @@ func (c ManagementConfig) validateSessionLifetimes() error {
 	if c.SessionAbsoluteTTLSeconds > maxManagementSessionAbsoluteSeconds {
 		return errors.New("config_invalid: management.session_absolute_ttl_seconds must not exceed 730 days")
 	}
+	// Validate the window that will actually be used, not only an explicit
+	// value: the default applies when the key is absent.
+	touch := defaultManagementSessionTouchSeconds
 	if c.SessionTouchIntervalSeconds != nil {
-		touch := *c.SessionTouchIntervalSeconds
-		if touch < 0 {
-			return errors.New("config_invalid: management.session_touch_interval_seconds must not be negative")
-		}
-		if touch > c.SessionIdleTTLSeconds/2 {
-			return errors.New("config_invalid: management.session_touch_interval_seconds must not exceed half of management.session_idle_ttl_seconds")
-		}
+		touch = *c.SessionTouchIntervalSeconds
+	}
+	if touch < 0 {
+		return errors.New("config_invalid: management.session_touch_interval_seconds must not be negative")
+	}
+	if touch > c.SessionIdleTTLSeconds/2 {
+		return errors.New("config_invalid: management.session_touch_interval_seconds must not exceed half of management.session_idle_ttl_seconds")
 	}
 	return nil
 }

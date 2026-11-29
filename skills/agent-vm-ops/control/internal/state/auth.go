@@ -204,9 +204,10 @@ func (s *Store) RevokeBrowserSession(ctx context.Context, sessionDigest, now str
 	})
 }
 
-// TouchBrowserSession records a new idle deadline for one live session. The
-// comparison runs in Go because RFC 3339 nanosecond text does not sort
-// lexicographically once trailing zeros are trimmed.
+// TouchBrowserSession overwrites the idle deadline of one live session. It
+// applies the given value unconditionally: the caller owns the remaining-time
+// comparison and the absolute cap, because RFC 3339 nanosecond text does not
+// sort lexicographically once trailing zeros are trimmed.
 func (s *Store) TouchBrowserSession(ctx context.Context, sessionDigest string, expiresAt time.Time) error {
 	if sessionDigest == "" || expiresAt.IsZero() {
 		return errors.New("session digest and idle deadline are required")
@@ -273,18 +274,23 @@ func (s *Store) DeleteExpiredBrowserSessions(ctx context.Context, before time.Ti
 	if len(expired) == 0 {
 		return 0, nil
 	}
+	var deleted int64
 	err := s.withWrite(ctx, func(tx *Tx) error {
+		// A remote epoch conflict replays this callback, so the counter must
+		// restart with the transaction.
+		deleted = 0
 		for _, digest := range expired {
-			if _, err := tx.execWithoutEpoch("DELETE FROM browser_sessions WHERE session_digest = ?", digest); err != nil {
+			result, err := tx.execWithoutEpoch("DELETE FROM browser_sessions WHERE session_digest = ?", digest)
+			if err != nil {
 				return err
+			}
+			if rows, rowsErr := result.RowsAffected(); rowsErr == nil {
+				deleted += rows
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return 0, err
-	}
-	return int64(len(expired)), err
+	return deleted, err
 }
 
 // InsertManagementConfirmation persists only a digest of the raw browser

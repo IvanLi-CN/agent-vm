@@ -225,12 +225,57 @@ func TestManagementSessionLifetimesAreBounded(t *testing.T) {
 		},
 		"absolute without idle": func(c *ManagementConfig) { c.SessionAbsoluteTTLSeconds = 7200 },
 		"touch without idle":    func(c *ManagementConfig) { c.SessionTouchIntervalSeconds = touch(60) },
+		"idle below minimum": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 59
+			c.SessionAbsoluteTTLSeconds = 59
+			c.SessionTouchIntervalSeconds = touch(29)
+		},
+		"default touch above half idle": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 900
+			c.SessionAbsoluteTTLSeconds = 7200
+		},
 	} {
 		candidate := base()
 		mutate(&candidate)
 		if err := candidate.Validate(true); err == nil {
 			t.Errorf("%s: invalid lifetime accepted", name)
 		}
+	}
+
+	// The inclusive boundaries must be accepted.
+	for name, mutate := range map[string]func(*ManagementConfig){
+		"idle at minimum": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 60
+			c.SessionAbsoluteTTLSeconds = 60
+			c.SessionTouchIntervalSeconds = touch(30)
+		},
+		"absolute equal to idle": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 3600
+			c.SessionAbsoluteTTLSeconds = 3600
+		},
+		"all at maximum": func(c *ManagementConfig) {
+			c.SessionIdleTTLSeconds = 366 * 24 * 60 * 60
+			c.SessionAbsoluteTTLSeconds = 730 * 24 * 60 * 60
+			c.SessionTouchIntervalSeconds = touch(183 * 24 * 60 * 60)
+		},
+	} {
+		candidate := base()
+		mutate(&candidate)
+		if err := candidate.Validate(true); err != nil {
+			t.Errorf("%s: inclusive boundary rejected: %v", name, err)
+		}
+	}
+
+	// An absent touch key falls back to the documented default, which must
+	// itself satisfy the half-idle rule.
+	defaulted := base()
+	defaulted.SessionIdleTTLSeconds = 3600
+	defaulted.SessionAbsoluteTTLSeconds = 7200
+	if err := defaulted.Validate(true); err != nil {
+		t.Fatalf("default touch window rejected: %v", err)
+	}
+	if window, sliding := defaulted.SessionTouchWindow(); !sliding || window != 900*time.Second {
+		t.Fatalf("default touch window = %s sliding=%v", window, sliding)
 	}
 
 	// An explicit zero touch window means "touch on every request".

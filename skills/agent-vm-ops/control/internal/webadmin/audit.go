@@ -110,6 +110,10 @@ func rejectedAuditIdentity(request *http.Request, pathValue string) (string, map
 		}
 	}
 	switch {
+	case request != nil && pathValue == "/auth/logout" && request.Method == http.MethodPost:
+		return "session_logout", map[string]any{"kind": "management_session", "id": "current"}
+	case request != nil && pathValue == "/auth/sessions/revoke-all" && request.Method == http.MethodPost:
+		return "session_revoke_all", map[string]any{"kind": "management_session", "id": "all"}
 	case request != nil && pathValue == "/tokens" && request.Method == http.MethodPost:
 		return "token_create", map[string]any{"kind": "token", "id": "unknown"}
 	case strings.HasPrefix(pathValue, "/tokens/") && (strings.HasSuffix(pathValue, "/revoke") || strings.HasSuffix(pathValue, "/revoke/preview")):

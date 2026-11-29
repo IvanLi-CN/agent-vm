@@ -1177,6 +1177,10 @@ components:
           type: string
           format: date-time
           description: Present only when sliding sessions are configured. Hard lifetime bound computed from the session creation time and the active slot configuration; activity cannot pass it.
+        idle_ttl_seconds:
+          type: integer
+          minimum: 60
+          description: Present only when sliding sessions are configured. The configured idle lifetime in seconds.
     Principal:
       type: object
       additionalProperties: false

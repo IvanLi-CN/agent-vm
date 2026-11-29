@@ -70,12 +70,14 @@ State backend 的 `state_capabilities` registry 存储 versioned durable-state m
 | `principal-identity@1` | The configured OIDC issuer/subject is the sole administrator actor; claims and historical user mappings are never guessed. |
 | `token-revocation@1` | Opaque machine-Token digest, resource version, scope, expiry and revocation state are durable across slots. |
 | `vm-hold@1` | Durable per-task VM hold with a required reason, frozen lease evidence and additive `task_holds` state. |
+| `browser-session-idle@1` | Browser management sessions carry an idle deadline extended by activity and a hard absolute deadline, with explicit logout and per-principal revocation. |
 
 Format-4 manifest 声明：
 
 ```json
 "state_compatibility": {
   "reads": [
+    "browser-session-idle@1",
     "legacy-agent-vm-core@1",
     "managed-image-catalog@1",
     "management-operation-audit@1",
@@ -86,6 +88,7 @@ Format-4 manifest 声明：
     "vm-hold@1"
   ],
   "writes": [
+    "browser-session-idle@1",
     "legacy-agent-vm-core@1",
     "managed-image-catalog@1",
     "management-operation-audit@1",

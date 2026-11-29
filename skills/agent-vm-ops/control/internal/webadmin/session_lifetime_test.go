@@ -123,18 +123,26 @@ func TestSlidingSessionExpiresAfterIdleLifetime(t *testing.T) {
 	}
 }
 
-// Touching cannot extend a session past the absolute deadline.
+// The absolute deadline is enforced even when the stored idle deadline still
+// lies far in the future, which is what makes a lowered absolute lifetime apply
+// to existing sessions.
 func TestSlidingSessionRespectsAbsoluteDeadline(t *testing.T) {
 	harness := newSessionHarness(t, newSlidingConfig(t))
-	for elapsed := time.Duration(0); elapsed < 5*time.Hour+50*time.Minute; elapsed += 10 * time.Minute {
-		harness.now = harness.now.Add(10 * time.Minute)
-		if code, _ := harness.get(t); code != http.StatusOK {
-			t.Fatalf("activity at %s: %d", elapsed, code)
-		}
+	// Put the stored idle deadline far past the absolute cap so only the
+	// recomputed absolute check can reject the request.
+	if err := harness.store.TouchBrowserSession(context.Background(), digestString(harness.raw), harness.now.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
 	}
-	harness.now = harness.now.Add(time.Hour)
+	harness.now = harness.now.Add(5 * time.Hour)
+	if code, _ := harness.get(t); code != http.StatusOK {
+		t.Fatalf("inside absolute deadline rejected: %d", code)
+	}
+	harness.now = harness.now.Add(2 * time.Hour)
+	if stored := harness.storedExpiry(t); !stored.After(harness.now) {
+		t.Fatalf("stored idle deadline expired first, so the absolute check was not exercised: %s", stored)
+	}
 	if code, _ := harness.get(t); code != http.StatusUnauthorized {
-		t.Fatalf("past absolute deadline status = %d", code)
+		t.Fatalf("past absolute deadline with a live idle deadline: %d", code)
 	}
 }
 
@@ -191,6 +199,9 @@ func TestSlidingSessionTouchKeepsStateEpoch(t *testing.T) {
 	if code, _ := harness.get(t); code != http.StatusOK {
 		t.Fatal("session rejected")
 	}
+	if got := harness.storedExpiry(t); !got.After(harness.now.Add(time.Hour)) {
+		t.Fatalf("no touch occurred, so the epoch assertion proves nothing: %s", got)
+	}
 	afterState, err := harness.store.StateEpoch(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -224,8 +235,11 @@ func TestSlidingSessionIsSharedAcrossSlots(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("second slot rejected the session: %d", recorder.Code)
 	}
-	if got := harness.storedExpiry(t); !got.After(harness.now.Add(50 * time.Minute)) {
-		t.Fatalf("touch did not raise the shared deadline: %s", got)
+	// The second slot's idle lifetime is longer, so its touch must write a
+	// deadline only it would produce: now + 2h + the 10m window.
+	want := harness.now.Add(2*time.Hour + 10*time.Minute)
+	if got := harness.storedExpiry(t); !got.Equal(want) {
+		t.Fatalf("second slot did not win the shared deadline: got %s want %s", got, want)
 	}
 }
 
@@ -249,6 +263,37 @@ func TestFixedSessionTTLIsUnchanged(t *testing.T) {
 	harness.now = harness.now.Add(20 * time.Minute)
 	if code, _ := harness.get(t); code != http.StatusUnauthorized {
 		t.Fatalf("fixed-lifetime session outlived its TTL: %d", code)
+	}
+}
+
+// The browser cookie is reissued on a touch with the remaining absolute
+// lifetime; otherwise the browser would drop a session the server accepts.
+func TestSlidingSessionReissuesCookieOnTouch(t *testing.T) {
+	harness := newSessionHarness(t, newSlidingConfig(t))
+	harness.now = harness.now.Add(50 * time.Minute)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/session", nil)
+	request.AddCookie(&http.Cookie{Name: managementSessionCookie, Value: harness.raw})
+	recorder := httptest.NewRecorder()
+	harness.server.Handler().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("session status = %d", recorder.Code)
+	}
+	var reissued *http.Cookie
+	for _, cookie := range recorder.Result().Cookies() {
+		if cookie.Name == managementSessionCookie && cookie.Value == harness.raw {
+			reissued = cookie
+		}
+	}
+	if reissued == nil {
+		t.Fatalf("touch did not reissue the cookie: %#v", recorder.Result().Cookies())
+	}
+	// The absolute lifetime is six hours; at t=50m about 5h10m remain.
+	wantMaxAge := int((5 * time.Hour).Seconds())
+	if reissued.MaxAge < wantMaxAge || reissued.MaxAge > wantMaxAge+3600 {
+		t.Fatalf("cookie MaxAge = %d, want about %d", reissued.MaxAge, wantMaxAge)
+	}
+	if !reissued.Secure || !reissued.HttpOnly || reissued.SameSite != http.SameSiteStrictMode || reissued.Path != "/" {
+		t.Fatalf("reissued cookie lost security attributes: %#v", reissued)
 	}
 }
 

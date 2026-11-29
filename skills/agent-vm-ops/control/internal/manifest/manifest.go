@@ -35,6 +35,7 @@ const (
 var deploymentContractCapabilities = []string{"controller_lease_v1", "quiescence_evidence_v1", "transaction_envelope_v1"}
 
 var stateCapabilityMarkers = []string{
+	"browser-session-idle@1",
 	"legacy-agent-vm-core@1",
 	"managed-image-catalog@1",
 	"management-operation-audit@1",

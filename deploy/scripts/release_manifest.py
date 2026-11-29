@@ -247,6 +247,7 @@ GO_FIXED_ARTIFACTS = consolidated_artifacts(LEGACY_GO_ARTIFACTS)
 LEGACY_PRODUCT_MANIFEST_FORMAT = 3
 PRODUCT_MANIFEST_FORMAT = 4
 STATE_CAPABILITY_MARKERS = (
+    "browser-session-idle@1",
     "legacy-agent-vm-core@1",
     "managed-image-catalog@1",
     "management-operation-audit@1",
