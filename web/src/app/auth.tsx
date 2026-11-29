@@ -61,6 +61,9 @@ export function ManagementAuthProvider({ children, enabled = isManagementApiEnab
     enabled,
     retry: false,
     staleTime: 30_000,
+    // Only refresh a session the browser actually holds: polling while signed
+    // out would write an authentication_required rejection every 5 minutes.
+    refetchInterval: (query) => (query.state.data ? 300_000 : false),
   });
   const sessionRef = useRef<ManagementSession | null>(sessionQuery.data ?? null);
   useLayoutEffect(() => {

@@ -1407,6 +1407,7 @@ export const LEGACY_PRODUCT_MANIFEST_FORMAT = 3;
 export const PRODUCT_MANIFEST_FORMAT = 4;
 export const PRODUCT_TOOLCHAIN = Object.freeze({ bun: "1.4.4", go: "go1.27.3", cgo_enabled: false });
 export const STATE_CAPABILITY_MARKERS = Object.freeze([
+  "browser-session-idle@1",
   "legacy-agent-vm-core@1",
   "managed-image-catalog@1",
   "management-operation-audit@1",

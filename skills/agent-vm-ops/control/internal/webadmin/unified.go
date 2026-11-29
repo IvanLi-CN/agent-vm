@@ -145,6 +145,9 @@ func (server *UnifiedServer) browserAPI(c *gin.Context) {
 			server.writeRejectedProblem(c.Writer, request, pathValue, newAPIError("permission_denied", "the administrator capability is required", http.StatusForbidden, "authorization", false, ""))
 			return
 		}
+		if _, touched := server.OIDC.touchSession(request, session, server.now()); touched {
+			server.reissueSessionCookie(c.Writer, request, session)
+		}
 		server.writeSession(c.Writer, principal, session)
 		return
 	}
@@ -168,7 +171,7 @@ func (server *UnifiedServer) browserAPI(c *gin.Context) {
 			server.writeRejectedProblem(c.Writer, request, pathValue, newAPIError("csrf_invalid", "request CSRF token is not valid", http.StatusForbidden, "authentication", false, ""))
 			return
 		}
-		if !isUploadContentPath(request.Method, pathValue) {
+		if !isUploadContentPath(request.Method, pathValue) && !isBodilessSessionPath(pathValue) {
 			mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 			if err != nil || mediaType != "application/json" {
 				writeProblem(c.Writer, invalidRequest("management mutations require application/json"))
@@ -182,6 +185,29 @@ func (server *UnifiedServer) browserAPI(c *gin.Context) {
 	}
 	if pathValue == "/session" {
 		writeProblem(c.Writer, newAPIError("invalid_request", "session must be established with GET", http.StatusMethodNotAllowed, "request_validation", false, ""))
+		return
+	}
+	if _, touched := server.OIDC.touchSession(request, session, server.now()); touched {
+		server.reissueSessionCookie(c.Writer, request, session)
+	}
+	if pathValue == "/auth/logout" {
+		if request.Method != http.MethodPost {
+			writeProblem(c.Writer, newAPIError("invalid_request", "session must be ended with POST", http.StatusMethodNotAllowed, "request_validation", false, ""))
+			return
+		}
+		server.OIDC.logout(c.Writer, request, principal, session)
+		return
+	}
+	if pathValue == "/auth/sessions/revoke-all" {
+		if request.Method != http.MethodPost {
+			writeProblem(c.Writer, newAPIError("invalid_request", "session revocation requires POST", http.StatusMethodNotAllowed, "request_validation", false, ""))
+			return
+		}
+		if !hasAnyCapability(session.Capabilities, []string{"maintain_system"}) {
+			server.writeRejectedProblem(c.Writer, request, pathValue, newAPIError("permission_denied", "the maintain_system capability is required", http.StatusForbidden, "authorization", false, ""))
+			return
+		}
+		server.OIDC.revokeAllSessions(c.Writer, request, principal)
 		return
 	}
 	if pathValue == "/tokens" || strings.HasPrefix(pathValue, "/tokens/") {
@@ -201,6 +227,12 @@ func (server *UnifiedServer) browserAPI(c *gin.Context) {
 
 func isUploadContentPath(method, pathValue string) bool {
 	return method == http.MethodPut && strings.HasPrefix(pathValue, "/images/imports/") && strings.HasSuffix(pathValue, "/content")
+}
+
+// isBodilessSessionPath reports session operations that carry no payload and
+// are already authenticated by the session cookie plus CSRF token.
+func isBodilessSessionPath(pathValue string) bool {
+	return pathValue == "/auth/logout" || pathValue == "/auth/sessions/revoke-all"
 }
 
 func requiredCapabilities(method, pathValue string) []string {
@@ -238,11 +270,37 @@ func hasAnyCapability(values, required []string) bool {
 
 func (server *UnifiedServer) writeSession(writer http.ResponseWriter, principal unifiedPrincipal, session *state.BrowserSession) {
 	csrf := server.OIDC.csrfToken(session.SessionDigest)
-	writeJSON(writer, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"issuer": principal.Issuer, "subject": principal.Subject, "role": "administrator",
 		"capabilities": append([]string(nil), session.Capabilities...), "csrf_token": csrf,
 		"expires_at": session.ExpiresAt,
-	})
+	}
+	if server.Config.SessionIdleTTLSeconds > 0 {
+		if absolute, err := server.OIDC.absoluteDeadline(session); err == nil {
+			payload["absolute_expires_at"] = absolute.UTC().Format(time.RFC3339Nano)
+		}
+		payload["idle_ttl_seconds"] = server.Config.SessionIdleTTLSeconds
+	}
+	writeJSON(writer, http.StatusOK, payload)
+}
+
+// reissueSessionCookie refreshes the browser cookie so its lifetime matches the
+// remaining absolute lifetime. Touching a session without refreshing the cookie
+// would let the browser drop a session the server still accepts.
+func (server *UnifiedServer) reissueSessionCookie(writer http.ResponseWriter, request *http.Request, session *state.BrowserSession) {
+	cookie, err := request.Cookie(managementSessionCookie)
+	if err != nil || cookie.Value == "" {
+		return
+	}
+	maxAge := int(server.Config.SessionTTLSeconds)
+	absolute, err := server.OIDC.absoluteDeadline(session)
+	if err != nil {
+		return
+	}
+	if remaining := int(absolute.Sub(server.now()) / time.Second); remaining > 0 {
+		maxAge = remaining
+	}
+	http.SetCookie(writer, &http.Cookie{Name: managementSessionCookie, Value: cookie.Value, Path: "/", MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 }
 
 func (server *UnifiedServer) serveStatic(writer http.ResponseWriter, request *http.Request) {

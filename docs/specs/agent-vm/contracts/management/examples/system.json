@@ -2,6 +2,7 @@
   "product_version": "0.0.0+synthetic",
   "resource_version": "system:revision-4",
   "state_capabilities": [
+    "browser-session-idle@1",
     "legacy-agent-vm-core@1",
     "managed-image-catalog@1",
     "management-operation-audit@1",

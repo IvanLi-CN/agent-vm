@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // OIDCTransaction contains only the values required to validate and consume a
@@ -82,7 +83,7 @@ func (s *Store) InsertOIDCTransaction(ctx context.Context, value OIDCTransaction
 		return errors.New("invalid OIDC transaction")
 	}
 	return s.withWrite(ctx, func(tx *Tx) error {
-		_, err := tx.exec(`INSERT INTO oidc_transactions(transaction_id, state_digest, nonce_digest, code_verifier_sealed, binding_cookie_digest, client_id, redirect_uri, created_at, expires_at, consumed_at)
+		_, err := tx.execWithoutEpoch(`INSERT INTO oidc_transactions(transaction_id, state_digest, nonce_digest, code_verifier_sealed, binding_cookie_digest, client_id, redirect_uri, created_at, expires_at, consumed_at)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`, value.TransactionID, value.StateDigest, value.NonceDigest, value.CodeVerifierSealed, value.BindingCookieDigest, value.ClientID, value.RedirectURI, value.CreatedAt, value.ExpiresAt)
 		if err != nil {
 			return err
@@ -91,7 +92,7 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`, value.TransactionID, value.StateDigest
 		if returnTo == "" {
 			returnTo = "/"
 		}
-		_, err = tx.exec(`INSERT INTO oidc_transaction_return_paths(state_digest, return_to) VALUES(?, ?)`, value.StateDigest, returnTo)
+		_, err = tx.execWithoutEpoch(`INSERT INTO oidc_transaction_return_paths(state_digest, return_to) VALUES(?, ?)`, value.StateDigest, returnTo)
 		return err
 	})
 }
@@ -138,7 +139,7 @@ func (s *Store) ConsumeOIDCTransaction(ctx context.Context, stateDigest, now str
 		if candidate.ConsumedAt != nil || candidate.ExpiresAt <= now {
 			return nil
 		}
-		result, err := tx.exec("UPDATE oidc_transactions SET consumed_at = ? WHERE state_digest = ? AND consumed_at IS NULL AND expires_at > ?", now, stateDigest, now)
+		result, err := tx.execWithoutEpoch("UPDATE oidc_transactions SET consumed_at = ? WHERE state_digest = ? AND consumed_at IS NULL AND expires_at > ?", now, stateDigest, now)
 		if err != nil {
 			return err
 		}
@@ -149,7 +150,7 @@ func (s *Store) ConsumeOIDCTransaction(ctx context.Context, stateDigest, now str
 		if changed != 1 {
 			return nil
 		}
-		if _, err := tx.exec(`DELETE FROM oidc_transaction_return_paths WHERE state_digest = ?`, stateDigest); err != nil {
+		if _, err := tx.execWithoutEpoch(`DELETE FROM oidc_transaction_return_paths WHERE state_digest = ?`, stateDigest); err != nil {
 			return err
 		}
 		consumedAt := now
@@ -169,7 +170,7 @@ func (s *Store) InsertBrowserSession(ctx context.Context, value BrowserSession) 
 		return err
 	}
 	return s.withWrite(ctx, func(tx *Tx) error {
-		_, err := tx.exec(`INSERT INTO browser_sessions(session_digest, issuer, subject, csrf_digest, capabilities_json, created_at, expires_at, revoked_at)
+		_, err := tx.execWithoutEpoch(`INSERT INTO browser_sessions(session_digest, issuer, subject, csrf_digest, capabilities_json, created_at, expires_at, revoked_at)
 VALUES(?, ?, ?, ?, ?, ?, ?, NULL)`, value.SessionDigest, value.Issuer, value.Subject, value.CSRFSecretDigest, string(capabilities), value.CreatedAt, value.ExpiresAt)
 		return err
 	})
@@ -198,9 +199,98 @@ func (s *Store) RevokeBrowserSession(ctx context.Context, sessionDigest, now str
 		return errors.New("session digest and current time are required")
 	}
 	return s.withWrite(ctx, func(tx *Tx) error {
-		_, err := tx.exec("UPDATE browser_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE session_digest = ?", now, sessionDigest)
+		_, err := tx.execWithoutEpoch("UPDATE browser_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE session_digest = ?", now, sessionDigest)
 		return err
 	})
+}
+
+// TouchBrowserSession overwrites the idle deadline of one live session. It
+// applies the given value unconditionally: the caller owns the remaining-time
+// comparison and the absolute cap, because RFC 3339 nanosecond text does not
+// sort lexicographically once trailing zeros are trimmed.
+func (s *Store) TouchBrowserSession(ctx context.Context, sessionDigest string, expiresAt time.Time) error {
+	if sessionDigest == "" || expiresAt.IsZero() {
+		return errors.New("session digest and idle deadline are required")
+	}
+	return s.withWrite(ctx, func(tx *Tx) error {
+		_, err := tx.execWithoutEpoch("UPDATE browser_sessions SET expires_at = ? WHERE session_digest = ? AND revoked_at IS NULL", expiresAt.UTC().Format(time.RFC3339Nano), sessionDigest)
+		return err
+	})
+}
+
+// RevokeBrowserSessions revokes every unrevoked session of one administrator
+// principal and reports how many rows changed.
+func (s *Store) RevokeBrowserSessions(ctx context.Context, issuer, subject, now string) (int64, error) {
+	if issuer == "" || subject == "" || now == "" {
+		return 0, errors.New("issuer, subject and current time are required")
+	}
+	var revoked int64
+	err := s.withWrite(ctx, func(tx *Tx) error {
+		result, err := tx.execWithoutEpoch("UPDATE browser_sessions SET revoked_at = ? WHERE issuer = ? AND subject = ? AND revoked_at IS NULL", now, issuer, subject)
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		revoked = changed
+		return nil
+	})
+	return revoked, err
+}
+
+// DeleteExpiredBrowserSessions removes sessions whose recorded deadline passed
+// before the retention boundary and reports how many rows were deleted. Only a
+// controller-owning slot runs it, so the two blue-green slots never race.
+func (s *Store) DeleteExpiredBrowserSessions(ctx context.Context, before time.Time) (int64, error) {
+	if before.IsZero() {
+		return 0, errors.New("retention boundary is required")
+	}
+	expired := make([]string, 0, 16)
+	if err := s.withRead(ctx, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx, "SELECT session_digest, expires_at FROM browser_sessions")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var digest, expiresAt string
+			if err := rows.Scan(&digest, &expiresAt); err != nil {
+				return err
+			}
+			parsed, err := time.Parse(time.RFC3339Nano, expiresAt)
+			if err != nil {
+				continue
+			}
+			if parsed.Before(before) {
+				expired = append(expired, digest)
+			}
+		}
+		return rows.Err()
+	}); err != nil {
+		return 0, err
+	}
+	if len(expired) == 0 {
+		return 0, nil
+	}
+	var deleted int64
+	err := s.withWrite(ctx, func(tx *Tx) error {
+		// A remote epoch conflict replays this callback, so the counter must
+		// restart with the transaction.
+		deleted = 0
+		for _, digest := range expired {
+			result, err := tx.execWithoutEpoch("DELETE FROM browser_sessions WHERE session_digest = ?", digest)
+			if err != nil {
+				return err
+			}
+			if rows, rowsErr := result.RowsAffected(); rowsErr == nil {
+				deleted += rows
+			}
+		}
+		return nil
+	})
+	return deleted, err
 }
 
 // InsertManagementConfirmation persists only a digest of the raw browser

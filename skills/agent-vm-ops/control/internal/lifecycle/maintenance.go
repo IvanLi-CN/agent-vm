@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -71,6 +72,12 @@ func (s *Service) RunMaintenance(ctx context.Context, lane string) error {
 	defer cancel()
 	var page maintenancePageResult
 	if lane == maintenanceReconcileLane {
+		// The sweep runs first with its own budget: the reconcile page is
+		// designed to consume the whole maintenance budget, which would leave
+		// an already-expired context for anything that follows it.
+		sweepCtx, cancelSweep := context.WithTimeout(workCtx, maintenanceBudget/4)
+		s.sweepExpiredBrowserSessions(sweepCtx, now)
+		cancelSweep()
 		page, err = s.reconcileMaintenancePageWithCursor(workCtx, laneCursor.ScanAfterTaskID, laneCursor.ScanAfterOperationAt, laneCursor.ScanAfterOperationID)
 	} else {
 		page, err = s.ageGCMaintenancePage(workCtx, laneCursor.ScanAfterTaskID)
@@ -504,6 +511,30 @@ func (s *Service) maintenanceExpire(ctx context.Context, task *state.Task) error
 	response := protocol.SuccessWithRelease(request, result, s.Release, nil)
 	response["_request_digest"] = digest
 	return s.recordOperation(ctx, operationID, "timer-expire", &task.SessionID, &task.Generation, response)
+}
+
+// sessionRetention is how long an expired browser session row is kept for
+// inspection before the controller-owning slot removes it.
+const sessionRetention = 7 * 24 * time.Hour
+
+// sweepExpiredBrowserSessions deletes long-expired browser sessions. It runs at
+// most hourly and only from the slot holding the controller lease, so the two
+// blue-green slots never race on the same rows.
+func (s *Service) sweepExpiredBrowserSessions(ctx context.Context, now time.Time) {
+	if !s.sessionSweptAt.IsZero() && now.Sub(s.sessionSweptAt) < time.Hour {
+		return
+	}
+	// Record the attempt only after it succeeds: a sweep starved by the page
+	// budget must retry on the next tick, not an hour later.
+	deleted, err := s.Store.DeleteExpiredBrowserSessions(ctx, now.Add(-sessionRetention))
+	if err != nil {
+		slog.Warn("browser session retention sweep failed", "error", err)
+		return
+	}
+	s.sessionSweptAt = now
+	if deleted > 0 {
+		slog.Info("browser session retention sweep removed expired sessions", "deleted", deleted)
+	}
 }
 
 func (s *Service) ageGCMaintenancePage(ctx context.Context, afterTaskID string) (maintenancePageResult, error) {

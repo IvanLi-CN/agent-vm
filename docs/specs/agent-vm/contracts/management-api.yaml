@@ -171,6 +171,51 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /auth/logout:
+    parameters:
+      - $ref: "#/components/parameters/Origin"
+    post:
+      tags: [Session]
+      operationId: logoutManagementSession
+      security:
+        - browserSession: []
+          csrfToken: []
+      summary: End the current browser session
+      description: Revokes the presented browser session, clears the session cookie and records an audit entry. Requires the session cookie, the X-CSRF-Token header and the exact Origin. It carries no request body.
+      responses:
+        "204":
+          description: The session was revoked and the cookie cleared.
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /auth/sessions/revoke-all:
+    parameters:
+      - $ref: "#/components/parameters/Origin"
+    post:
+      tags: [Session]
+      operationId: revokeAllManagementSessions
+      x-required-capabilities: [maintain_system]
+      security:
+        - browserSession: []
+          csrfToken: []
+      summary: Revoke every browser session of the administrator
+      description: Revokes every unrevoked browser session of the configured administrator principal, including the caller's own, and clears the current cookie. Requires the session cookie, the X-CSRF-Token header and the exact Origin. It carries no request body.
+      responses:
+        "200":
+          description: The number of revoked sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [revoked]
+                properties:
+                  revoked:
+                    type: integer
+                    minimum: 0
+        default:
+          $ref: "#/components/responses/Problem"
+
   /tokens:
     get:
       tags: [Tokens]
@@ -1133,6 +1178,15 @@ components:
         expires_at:
           type: string
           format: date-time
+          description: Stored idle deadline. While sliding sessions are configured this is the moment the session ends without further activity, and activity extends it. Two slots may disagree about the absolute lifetime, so a slot holding a shorter one can end the session before this moment; the effective end is the earlier of this value and absolute_expires_at.
+        absolute_expires_at:
+          type: string
+          format: date-time
+          description: Present only when sliding sessions are configured. Hard lifetime bound computed from the session creation time and the active slot configuration; activity cannot pass it.
+        idle_ttl_seconds:
+          type: integer
+          minimum: 60
+          description: Present only when sliding sessions are configured. The configured idle lifetime in seconds.
     Principal:
       type: object
       additionalProperties: false
@@ -1997,7 +2051,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [vm, image, image_catalog, token, system]
+          enum: [vm, image, image_catalog, token, system, management_session]
         id:
           type: string
           minLength: 1
@@ -2289,7 +2343,7 @@ components:
       enum: [drain_enter, reconcile, gc]
     ManagementAction:
       type: string
-      enum: [restart, resize, release, destroy, pin, unpin, port_add, port_remove, image_import, default_image_select, image_retire, image_delete, token_create, token_revoke, drain_enter, reconcile, gc]
+      enum: [restart, resize, release, destroy, pin, unpin, port_add, port_remove, image_import, default_image_select, image_retire, image_delete, token_create, token_revoke, drain_enter, reconcile, gc, session_logout, session_revoke_all]
     OperationPhase:
       type: string
       enum: [queued, awaiting_upload, upload, integrity_check, image_import, suitability_check, reference_check, token_creation, token_revocation, native_action, reconciliation, cleanup, completed]

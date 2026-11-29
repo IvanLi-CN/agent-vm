@@ -12,7 +12,7 @@ OIDC callback 兼容签发方返回的单值 `iss` 与 `scope`。存在 `iss` �
 
 服务以大小写敏感的 `(issuer, subject)` 二元组表示唯一管理员。issuer 必须是配置的 discovery issuer，subject 是 OIDC `sub`；邮箱、显示名、group 和转发头都不是身份键。只有该二元组匹配配置的管理员主体时，登录才可接受，会话才获得配置的管理员 capability。系统不存在普通用户角色、用户到资源关系或历史主体映射；旧 task 和 native 记录通过 task identity、generation、lease、journal 和 native identity 进行 reconciliation。
 
-服务创建不透明浏览器会话，属性为 `Secure`、`HttpOnly`、`SameSite=Strict`、`Path=/` 和有界 TTL。会话元数据在共享状态中保存主体二元组、角色、capability、创建/过期/撤销状态以及会话标识摘要。`GET /api/v1/session` 返回主体、角色、capability 和绑定会话的 CSRF token。每个 `POST` 和 `PUT` 都必须携带 cookie、`X-CSRF-Token`，并携带与配置 HTTPS origin 完全相同的 `Origin`；禁用 CORS。浏览器会话不是 Agent Token，绝不能用于 `/agent/v1/control`。
+服务创建不透明浏览器会话，属性为 `Secure`、`HttpOnly`、`SameSite=Strict`、`Path=/` 和有界 TTL。会话同时受空闲截止与绝对上限约束：通过会话校验的请求在剩余时间不足一个空闲时长时触发**会话触活**，顺延空闲截止并以绝对上限封顶；触活写入只推进管理认证纪元，不改写资源版本。绝对上限在每次校验时由创建时刻加活动槽位当前配置重算，因此调小它会立即作用于存量会话。两个槽位的空闲与绝对时长允许不同，触活不做单调保护也不比对配置：最后写入的槽位决定截止时间。会话元数据在共享状态中保存主体二元组、角色、capability、创建/过期/撤销状态以及会话标识摘要。`GET /api/v1/session` 返回主体、角色、capability 和绑定会话的 CSRF token。每个 `POST` 和 `PUT` 都必须携带 cookie、`X-CSRF-Token`，并携带与配置 HTTPS origin 完全相同的 `Origin`；禁用 CORS。浏览器会话不是 Agent Token，绝不能用于 `/agent/v1/control`。
 
 静态管理入口必须与认证数据面分离。服务可以在没有浏览器会话时返回固定 HTML、JavaScript、CSS 和允许的管理页面深链接；该响应不得包含管理数据，也不能证明浏览器已经认证。直接访问没有有效会话时，SPA 应将页面入口收敛到公开主页 `/`；公开主页可以通过无需认证的 `GET /api/v1/public/status` 展示脱敏、固定间隔更新的服务状态，但不得复用管理员 `overview` 或暴露管理员身份、capability、容量和压力明细。公开状态可以短时缓存，不能作为管理授权或实时事实。SPA 必须先通过认证门面请求 `/api/v1/session`，再展示管理员主体、capability 或受管资源。收到 `authentication_required` 时必须显示本地化登录状态和明确的登录操作，不得形成无界 retry 循环。已有管理会话发生 session loss 时，认证门面必须卸载后台普通 layout，保留当前管理路径并改为独立 auth-error layout；该 layout 不得渲染后台导航、后台数据或管理员身份，并在顶栏提供直接发起 OIDC 的登录按钮。登录按钮必须使用当前 allowlisted `return_to`，不得绕过 OIDC 或自动恢复未确认的 mutation。
 
@@ -31,7 +31,10 @@ OIDC callback 兼容签发方返回的单值 `iss` 与 `scope`。存在 `iss` �
 | `management.oidc.redirect_uri` | 稳定 Caddy origin 下的一个准确 callback URI；每个登录事务都保存它。 |
 | `management.oidc.client_secret` | 只用于授权码交换的受保护部署 secret；绝不写入仓库文件或日志。 |
 | `management.admin_principal` | 一个准确的 `(issuer, subject)` 管理员 allowlist 条目及其 capability；不得只配置邮箱或 group。 |
-| `management.session_ttl_seconds` | 浏览器会话时长为 60 到 3600 秒；默认 900 秒。 |
+| `management.session_ttl_seconds` | 固定寿命模式下浏览器会话的时长，60 到 3600 秒，默认 900 秒。未配置空闲时长时行为与此前完全一致。 |
+| `management.session_idle_ttl_seconds` | 可选。配置后启用滑动会话：会话在最后一次活动后至少存活该时长，并多保留至多一个触活节流窗，活动会顺延空闲截止。取值 60 秒到 366 天。 |
+| `management.session_absolute_ttl_seconds` | 启用滑动会话时必填，且不得小于空闲时长；自会话创建起的最长寿命，活动不能越过。上限 730 天。 |
+| `management.session_touch_interval_seconds` | 可选。触活节流窗，默认 900 秒，允许 0 表示每个请求都触活；不得大于空闲时长的一半。 |
 | `management.token_ttl_seconds` | Agent Token 的最大生命周期；每个 Token 仍有自己的过期和撤销状态。 |
 | `management.upload.*` | 由镜像合同规定的有界镜像上传、私有 staging 和最低剩余空间限制。 |
 
@@ -95,6 +98,12 @@ API 使用稳定的机器错误码、阶段和少量安全结构化字段白名�
 在迁移到 rqlite 前，SQLite 仍是唯一写入者。[ADR 0044](../../../adr/0044-agent-vm-state-migration-to-rqlite.md) 描述的保守迁移会进入 state-write fence，拒绝新的 browser/API/Agent 持久 mutation，暂停 scheduler/reconciliation/timer 的持久写入，并要求每个在途 native worker 在原 operation ID 下以持久结果结束，同时验证 process group、PID identity 和 Incus operation 已静止。任何 unresolved pending/unknown result、active worker 或未经验证的静止状态都会阻止最终导出；不能只记录结果后继续。只有全部事务和 worker 收敛后，服务才能关闭 SQLite writer 并导出一致备份。迁移必须校验 schema/capability/row count 和身份摘要，通过一个 rqlite transaction 导入，并在激活共享后端前完成验证。不得双写、从两个槽位打开共享 SQLite 文件、降级 schema 或重建状态以强制回滚。切换后 rqlite 是唯一在线权威；关键读取和观测 epoch 边界使用 linearizable consistency。rqlite 不可用时，服务必须封锁持久 mutation 和 native admission，同时保留有效 lease，不得猜测。经验证的 rqlite backup/snapshot 是首选恢复源，必须记录不早于最后可信提交的 coverage boundary。恢复必须使用可信 append-only journal 和 native-effect evidence 对该边界之后的 backup tail 做 reconciliation；schema、digest、epoch 或 journal 检查本身不足以证明覆盖完整。无法证明 backup tail 或切换后的任一写入时，恢复必须继续 fenced，等待管理员授权的 journal/native reconciliation；不得把旧 SQLite 作为竞争权威打开，也不得靠猜测重建状态。
 
 包回滚期间绝不降级或重建数据库。已安装包只有在声明支持读写所有现存 capability marker 时才可激活。若目标无法保留管理员 issuer/subject actor、无管理员权限的 typed rejected-request actor、显式未知历史 actor、Token revocation、journal、generation 和 unknown-outcome 语义，必须在变更活动槽位之前拒绝。当前包保持选中，admission 保持 drain，等待操作员恢复。
+
+## 会话结束与吊销
+
+`POST /api/v1/auth/logout` 在 cookie、`X-CSRF-Token` 与精确 `Origin` 校验通过后撤销当前会话、清除 cookie，返回 `204`，并写一条 `session_logout` 审计。`POST /api/v1/auth/sessions/revoke-all` 需要 `maintain_system`，撤销该管理员主体的全部未撤销会话（含调用者自身），清除 cookie，并返回被撤销的条数。控制器槽位每小时清理创建时间与截止时间都早于保留边界的会话行。
+
+会话结束不联动身份提供方：当前身份提供方不声明 RP 发起登出、会话管理或前后通道登出，注销也不会撤销已发出的令牌。账号停用只在会话自然到期或管理员撤销时生效。回滚到不支持滑动会话的旧包时，新配置键被忽略，会话退回固定寿命语义。
 
 ## 兼容窗口
 

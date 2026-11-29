@@ -2835,6 +2835,7 @@ func TestDrainStatusIncludesStateCapabilities(t *testing.T) {
 		t.Fatalf("state capabilities = %#v", result["state_capabilities"])
 	}
 	expected := []string{
+		"browser-session-idle@1",
 		"legacy-agent-vm-core@1",
 		"managed-image-catalog@1",
 		"management-operation-audit@1",

@@ -14,9 +14,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const defaultManagementSessionTTLSeconds int64 = 900
+const (
+	defaultManagementSessionTouchSeconds int64 = 900
+	maxManagementSessionIdleSeconds      int64 = 366 * 24 * 60 * 60
+	maxManagementSessionAbsoluteSeconds  int64 = 730 * 24 * 60 * 60
+)
 
 var (
 	guestToolPattern          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
@@ -58,18 +64,27 @@ type AdminPrincipalConfig struct {
 // The Web loader reads only this subtree, while the resident control process
 // reads it alongside the legacy control configuration.
 type ManagementConfig struct {
-	Enabled               bool                      `json:"enabled"`
-	ExternalOrigin        string                    `json:"external_origin"`
-	OIDC                  OIDCConfig                `json:"oidc"`
-	AdminPrincipal        AdminPrincipalConfig      `json:"admin_principal"`
-	TokenTTLSeconds       int64                     `json:"token_ttl_seconds"`
-	ForwardAuth           ForwardAuthConfig         `json:"forward_auth"`
-	AllowedAdminSubjects  []string                  `json:"allowed_admin_subjects"`
-	WebUID                int                       `json:"web_uid"`
-	SessionTTLSeconds     int64                     `json:"session_ttl_seconds"`
-	TrustedImageSourceIDs []string                  `json:"trusted_image_source_ids"`
-	Authority             ManagementAuthorityConfig `json:"authority"`
-	Upload                ManagementUploadConfig    `json:"upload"`
+	Enabled              bool                 `json:"enabled"`
+	ExternalOrigin       string               `json:"external_origin"`
+	OIDC                 OIDCConfig           `json:"oidc"`
+	AdminPrincipal       AdminPrincipalConfig `json:"admin_principal"`
+	TokenTTLSeconds      int64                `json:"token_ttl_seconds"`
+	ForwardAuth          ForwardAuthConfig    `json:"forward_auth"`
+	AllowedAdminSubjects []string             `json:"allowed_admin_subjects"`
+	WebUID               int                  `json:"web_uid"`
+	SessionTTLSeconds    int64                `json:"session_ttl_seconds"`
+	// SessionIdleTTLSeconds enables sliding browser sessions; zero keeps the
+	// fixed-lifetime behaviour of SessionTTLSeconds.
+	SessionIdleTTLSeconds int64 `json:"session_idle_ttl_seconds"`
+	// SessionAbsoluteTTLSeconds bounds sliding sessions. It is required when
+	// the idle lifetime is configured.
+	SessionAbsoluteTTLSeconds int64 `json:"session_absolute_ttl_seconds"`
+	// SessionTouchIntervalSeconds throttles touch writes. A pointer keeps an
+	// explicit zero (touch on every request) distinct from an absent value.
+	SessionTouchIntervalSeconds *int64                    `json:"session_touch_interval_seconds"`
+	TrustedImageSourceIDs       []string                  `json:"trusted_image_source_ids"`
+	Authority                   ManagementAuthorityConfig `json:"authority"`
+	Upload                      ManagementUploadConfig    `json:"upload"`
 }
 
 type Config struct {
@@ -339,6 +354,9 @@ func (c ManagementConfig) Validate(webOnly bool) error {
 	if c.SessionTTLSeconds < 60 || c.SessionTTLSeconds > 3600 {
 		return errors.New("config_invalid: management.session_ttl_seconds must be between 60 and 3600")
 	}
+	if err := c.validateSessionLifetimes(); err != nil {
+		return err
+	}
 	if err := validateUniqueIDs("management.admin_principal.capabilities", c.AdminPrincipal.Capabilities, true); err != nil {
 		return err
 	}
@@ -407,6 +425,60 @@ func (c ManagementConfig) Validate(webOnly bool) error {
 		}
 	}
 	return nil
+}
+
+// validateSessionLifetimes checks the sliding-session lifetimes. The idle
+// lifetime is optional; when present it must be bounded, paired with an
+// absolute lifetime, and throttled by a touch window that cannot exceed half
+// the idle lifetime — otherwise a touch could never fire before expiry.
+func (c ManagementConfig) validateSessionLifetimes() error {
+	if c.SessionIdleTTLSeconds == 0 {
+		if c.SessionAbsoluteTTLSeconds != 0 || c.SessionTouchIntervalSeconds != nil {
+			return errors.New("config_invalid: management.session_absolute_ttl_seconds and management.session_touch_interval_seconds require management.session_idle_ttl_seconds")
+		}
+		return nil
+	}
+	if c.SessionIdleTTLSeconds < 60 {
+		return errors.New("config_invalid: management.session_idle_ttl_seconds must be at least 60")
+	}
+	if c.SessionIdleTTLSeconds > maxManagementSessionIdleSeconds {
+		return errors.New("config_invalid: management.session_idle_ttl_seconds must not exceed 366 days")
+	}
+	if c.SessionAbsoluteTTLSeconds == 0 {
+		return errors.New("config_missing: management.session_absolute_ttl_seconds")
+	}
+	if c.SessionAbsoluteTTLSeconds < c.SessionIdleTTLSeconds {
+		return errors.New("config_invalid: management.session_absolute_ttl_seconds must be at least management.session_idle_ttl_seconds")
+	}
+	if c.SessionAbsoluteTTLSeconds > maxManagementSessionAbsoluteSeconds {
+		return errors.New("config_invalid: management.session_absolute_ttl_seconds must not exceed 730 days")
+	}
+	// Validate the window that will actually be used, not only an explicit
+	// value: the default applies when the key is absent.
+	touch := defaultManagementSessionTouchSeconds
+	if c.SessionTouchIntervalSeconds != nil {
+		touch = *c.SessionTouchIntervalSeconds
+	}
+	if touch < 0 {
+		return errors.New("config_invalid: management.session_touch_interval_seconds must not be negative")
+	}
+	if touch > c.SessionIdleTTLSeconds/2 {
+		return errors.New("config_invalid: management.session_touch_interval_seconds must not exceed half of management.session_idle_ttl_seconds")
+	}
+	return nil
+}
+
+// SessionTouchWindow returns the configured throttle between touch writes, and
+// whether sliding sessions are enabled at all.
+func (c ManagementConfig) SessionTouchWindow() (time.Duration, bool) {
+	if c.SessionIdleTTLSeconds <= 0 {
+		return 0, false
+	}
+	touch := defaultManagementSessionTouchSeconds
+	if c.SessionTouchIntervalSeconds != nil {
+		touch = *c.SessionTouchIntervalSeconds
+	}
+	return time.Duration(touch) * time.Second, true
 }
 
 func validateOIDC(c ManagementConfig) error {

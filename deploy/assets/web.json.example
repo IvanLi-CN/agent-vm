@@ -3,6 +3,9 @@
     "enabled": false,
     "external_origin": "https://<management-origin>",
     "session_ttl_seconds": 900,
+    "session_idle_ttl_seconds": 2592000,
+    "session_absolute_ttl_seconds": 7776000,
+    "session_touch_interval_seconds": 900,
     "trusted_image_source_ids": [],
     "upload": {
       "enabled": false,

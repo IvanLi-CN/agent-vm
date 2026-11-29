@@ -70,6 +70,26 @@ func recordRejectedManagementAudit(store *state.Store, clock func() time.Time, r
 	_ = store.RecordManagementAudit(ctx, audit)
 }
 
+// recordManagementAction writes an accepted session action to the audit trail.
+// It never fails the request: the action already took effect.
+func (server *UnifiedServer) recordManagementAction(request *http.Request, principal unifiedPrincipal, action string, target map[string]any) {
+	if server.Store == nil {
+		return
+	}
+	audit := state.ManagementAudit{
+		EventID:    uuid.NewString(),
+		Action:     action,
+		Actor:      principal.actor(),
+		Target:     target,
+		Outcome:    "succeeded",
+		Phase:      "completed",
+		OccurredAt: server.now().Format(time.RFC3339Nano),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = server.Store.RecordManagementAudit(ctx, audit)
+}
+
 func rejectedActorKindForCode(code string) string {
 	switch code {
 	case "authentication_required":
@@ -90,6 +110,10 @@ func rejectedAuditIdentity(request *http.Request, pathValue string) (string, map
 		}
 	}
 	switch {
+	case request != nil && pathValue == "/auth/logout" && request.Method == http.MethodPost:
+		return "session_logout", map[string]any{"kind": "management_session", "id": "current"}
+	case request != nil && pathValue == "/auth/sessions/revoke-all" && request.Method == http.MethodPost:
+		return "session_revoke_all", map[string]any{"kind": "management_session", "id": "all"}
 	case request != nil && pathValue == "/tokens" && request.Method == http.MethodPost:
 		return "token_create", map[string]any{"kind": "token", "id": "unknown"}
 	case strings.HasPrefix(pathValue, "/tokens/") && (strings.HasSuffix(pathValue, "/revoke") || strings.HasSuffix(pathValue, "/revoke/preview")):

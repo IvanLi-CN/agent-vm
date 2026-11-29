@@ -12,6 +12,24 @@ import (
 	"time"
 )
 
+// managementStateMarkers is the single declaration of the durable-state shapes
+// this control plane writes. Both the local and the rqlite bootstrap seed it, so
+// the two backends can never drift apart.
+var managementStateMarkers = []struct {
+	Name    string
+	Version int64
+}{
+	{Name: "legacy-agent-vm-core", Version: 1},
+	{Name: "managed-image-catalog", Version: 1},
+	{Name: "session-image-binding", Version: 1},
+	{Name: "management-operation-audit", Version: 1},
+	{Name: "oidc-return-path", Version: 1},
+	{Name: "principal-identity", Version: 1},
+	{Name: "token-revocation", Version: 1},
+	{Name: "vm-hold", Version: 1},
+	{Name: "browser-session-idle", Version: 1},
+}
+
 const managementSchema = `
 CREATE TABLE IF NOT EXISTS state_capabilities (
   name TEXT NOT NULL,
@@ -260,20 +278,8 @@ func (s *Store) ensureManagementBaseSchema(ctx context.Context) error {
 			return fmt.Errorf("create management schema: %w", err)
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		for _, marker := range []struct {
-			name    string
-			version int64
-		}{
-			{name: "legacy-agent-vm-core", version: 1},
-			{name: "managed-image-catalog", version: 1},
-			{name: "session-image-binding", version: 1},
-			{name: "management-operation-audit", version: 1},
-			{name: "oidc-return-path", version: 1},
-			{name: "principal-identity", version: 1},
-			{name: "token-revocation", version: 1},
-			{name: "vm-hold", version: 1},
-		} {
-			if _, err := tx.exec("INSERT OR IGNORE INTO state_capabilities(name, version, created_at) VALUES(?, ?, ?)", marker.name, marker.version, now); err != nil {
+		for _, marker := range managementStateMarkers {
+			if _, err := tx.exec("INSERT OR IGNORE INTO state_capabilities(name, version, created_at) VALUES(?, ?, ?)", marker.Name, marker.Version, now); err != nil {
 				return fmt.Errorf("record state capability: %w", err)
 			}
 		}

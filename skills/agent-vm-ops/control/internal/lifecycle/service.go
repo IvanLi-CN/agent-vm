@@ -106,6 +106,7 @@ type Service struct {
 	auditSummaryCache state.AuditSummary
 	resident          bool
 	ready             bool
+	sessionSweptAt    time.Time
 	wake              func()
 	mutationGate      func() bool
 	mutationChanges   func() <-chan struct{}
