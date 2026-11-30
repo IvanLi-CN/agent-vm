@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,10 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			if !ok || len(profiles) != 0 {
 				t.Fatalf("verification inherited profiles: %#v", config["profiles"])
 			}
+			before, err := client.ScanVerificationInstances(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
 			devices, ok := config["expanded_devices"].(map[string]any)
 			if !ok || len(devices) != 1 {
 				t.Fatalf("verification must have only its own root disk: %#v", devices)
@@ -80,18 +85,29 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			if !verification.Runtime || !verification.SyncTool || !verification.GuestReady {
 				t.Fatalf("image failed suitability verification: %+v", verification)
 			}
-			// VerifyImage must leave no instance of its own behind: only the
-			// fixture instance created above may still be attributable.
-			scan, err := client.ScanVerificationInstances(ctx)
+			// VerifyImage must leave no instance of its own behind. Compare the
+			// inventory against itself rather than against absolute counts: this
+			// project may legitimately carry leftovers from earlier runs or from
+			// releases that predate the ownership marker.
+			after, err := client.ScanVerificationInstances(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(scan.Candidates) != 1 || scan.Candidates[0].Name != name {
-				t.Fatalf("verification instance survived its check: %#v", scan)
+			if !reflect.DeepEqual(after, before) {
+				t.Fatalf("verification changed the instance inventory: before %#v after %#v", before, after)
 			}
-			if len(scan.Unattributed) != 0 {
-				t.Fatalf("verification left unattributed instances: %#v", scan.Unattributed)
+			if findVerificationCandidate(after, name) == nil {
+				t.Fatalf("the fixture instance is no longer attributable: %#v", after)
 			}
 		})
 	}
+}
+
+func findVerificationCandidate(scan VerificationScan, name string) *VerificationInstance {
+	for index := range scan.Candidates {
+		if scan.Candidates[index].Name == name {
+			return &scan.Candidates[index]
+		}
+	}
+	return nil
 }

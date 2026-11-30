@@ -116,7 +116,9 @@ func TestVerificationSweepTreatsADeletedInstanceAsReclaimed(t *testing.T) {
 	}
 	service := newSweepService(t, guest, t.TempDir())
 
-	service.sweepVerificationInstances(context.Background(), now)
+	if reclaimed := service.sweepVerificationInstances(context.Background(), now); reclaimed != 1 {
+		t.Fatalf("reclaimed = %d, want 1: only the vanished instance is reclaimed", reclaimed)
+	}
 
 	if guest.deleteCalls != 2 {
 		t.Fatalf("delete calls = %d", guest.deleteCalls)
@@ -173,6 +175,12 @@ func TestVerificationSweepHonorsItsInterval(t *testing.T) {
 }
 
 func TestVerificationSweepRequiresAnInventoryCapability(t *testing.T) {
-	service := New(nil, config.Defaults(), Options{Guest: &startupGuest{}})
-	service.sweepVerificationInstances(context.Background(), time.Now())
+	guest := &startupGuest{}
+	service := New(nil, config.Defaults(), Options{Guest: guest})
+	if reclaimed := service.sweepVerificationInstances(context.Background(), time.Now()); reclaimed != 0 {
+		t.Fatalf("a guest without an inventory capability reclaimed %d instances", reclaimed)
+	}
+	if guest.deleteCalls != 0 || !service.verificationSweptAt.IsZero() {
+		t.Fatalf("a guest without an inventory capability still swept: calls=%d sweptAt=%v", guest.deleteCalls, service.verificationSweptAt)
+	}
 }

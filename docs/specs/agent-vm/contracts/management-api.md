@@ -91,7 +91,6 @@ API 使用稳定的机器错误码、阶段和少量安全结构化字段白名�
 
 完整性和 Agent VM 适用性是分开的结果。验证使用有界、隔离的临时 system container，从配置的 lifecycle profile 仅读取特权、nesting、UID/GID 映射及 mknod/setxattr interception 设置，以同一运行模式验收；未配置的 privileged/nesting 按 Incus 默认 false 处理，读取失败必须在创建临时实例前拒绝。验收通过 `--no-profiles` 禁止继承生产 profile，不携带生产凭据、不挂载宿主目录、也不接入生产网络；不得复制其他 profile 配置、设备或权限；资源隔离不得隐式改变已配置的特权/非特权运行模式。只有完整性和适用性都通过的镜像才能被选为新默认值。选择变更只影响新会话；已有 task 和 cache 继续固定到存储的 fingerprint。退役镜像不得被新选择，但不使已有绑定失效。镜像为默认值，或存在 active、cached、releasing、pending-creation、verification 任一引用时，都必须拒绝删除；引用检查必须与镜像操作串行化。
 
-
 验收实例以 `--ephemeral` 创建并携带 `user.agent-vm.image-check=<fingerprint>`：实例停机后由 Incus 回收，超出验收预算的残留实例由 age-GC 通道的清扫在持有镜像存储锁时回收。清扫只删除名字前缀与合法标记同时成立、且年龄超过最小阈值的实例；缺少任一项的同类实例只被报告，不得被删除。清单读取失败必须整轮重试，不得据此推断实例不存在。
 
 ## 状态迁移与包回滚

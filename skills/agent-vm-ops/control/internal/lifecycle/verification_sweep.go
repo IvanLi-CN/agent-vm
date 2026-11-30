@@ -26,30 +26,32 @@ const (
 // replacement for reporting that failure on the verification result.
 //
 // Ownership is proven by the instance's own marker, never by its name alone.
-// The shared image-storage fence is the proof that no import or verification is
-// in flight: the management path holds it across the whole import, including
-// image verification, so a busy fence means "leave everything alone".
-func (s *Service) sweepVerificationInstances(ctx context.Context, now time.Time) {
+// The shared image-storage fence is held across a whole image import, including
+// verification, and by the other storage-bound lifecycle actions; a busy fence
+// therefore means "leave everything alone" rather than "nothing is verifying".
+// It returns the number of instances actually reclaimed so the outcome stays
+// observable instead of living only in the log.
+func (s *Service) sweepVerificationInstances(ctx context.Context, now time.Time) int {
 	inventory, ok := s.Guest.(native.VerificationInventory)
 	if !ok {
-		return
+		return 0
 	}
 	if !s.verificationSweptAt.IsZero() && now.Sub(s.verificationSweptAt) < verificationSweepInterval {
-		return
+		return 0
 	}
 	if err := ctx.Err(); err != nil {
-		return
+		return 0
 	}
 	unlock, acquired := s.tryNamedActionLock("management-resource:image-storage")
 	if !acquired {
-		// An import or verification owns the fence; its own cleanup still runs.
-		return
+		// Another storage consumer owns the fence; its own cleanup still runs.
+		return 0
 	}
 	defer unlock()
 	scan, err := inventory.ScanVerificationInstances(ctx)
 	if err != nil {
 		slog.Warn("verification instance sweep could not read the instance inventory", "error", err)
-		return
+		return 0
 	}
 	// Record the attempt only after a successful read: a sweep that failed to
 	// enumerate must retry on the next tick, not an hour later.
@@ -60,7 +62,7 @@ func (s *Service) sweepVerificationInstances(ctx context.Context, now time.Time)
 	deleted := 0
 	for _, instance := range scan.Candidates {
 		if deleted >= verificationSweepLimit || ctx.Err() != nil {
-			return
+			return deleted
 		}
 		if instance.CreatedAt.IsZero() || now.Sub(instance.CreatedAt) < verificationSweepMinAge {
 			continue
@@ -74,4 +76,5 @@ func (s *Service) sweepVerificationInstances(ctx context.Context, now time.Time)
 	if deleted > 0 {
 		slog.Info("verification instance sweep reclaimed leftover instances", "deleted", deleted)
 	}
+	return deleted
 }

@@ -293,9 +293,22 @@ func TestIncusVerificationInitCopiesOnlyRuntimeSettingsWithoutProductionDevices(
 }
 
 func TestIncusVerificationInitRejectsANonFingerprintImage(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "incus-argv")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$INCUS_ARGV_LOG\"\nprintf '%s\\n' '{\"config\":{}}'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "incus"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("INCUS_ARGV_LOG", logPath)
+
 	client := NewIncusClient(NewRunner(), "agents", ClientOptions{Pool: "agents"})
-	if err := client.InitVerification(context.Background(), "image-fingerprint", "image-check"); err == nil {
-		t.Fatal("a non-fingerprint image was accepted for verification")
+	err := client.InitVerification(context.Background(), "image-fingerprint", "image-check")
+	if err == nil || !strings.Contains(err.Error(), "invalid verification image fingerprint") {
+		t.Fatalf("non-fingerprint image error = %v", err)
+	}
+	if _, statErr := os.Stat(logPath); !os.IsNotExist(statErr) {
+		t.Fatalf("non-fingerprint image reached Incus: %v", statErr)
 	}
 }
 
@@ -579,30 +592,72 @@ printf '%s\n' '[
 }
 
 func TestScanVerificationInstancesRejectsAPartialInventory(t *testing.T) {
-	for _, name := range []string{"malformed entry", "missing config", "malformed name", "unparseable created_at"} {
+	for _, name := range []string{"malformed entry", "missing config", "malformed name"} {
 		t.Run(name, func(t *testing.T) {
 			body := map[string]string{
-				"malformed entry":        `[{"name":"instance-session","status":"Running","created_at":"2026-11-20T00:00:00Z","config":{}}, "unexpected"]`,
-				"missing config":         `[{"name":"agent-vm-image-check-aaaaaaaaaaaa","status":"Running","created_at":"2026-11-20T00:00:00Z"}]`,
-				"malformed name":         `[{"name":7,"status":"Running","created_at":"2026-11-20T00:00:00Z","config":{}}]`,
-				"unparseable created_at": `[{"name":"agent-vm-image-check-aaaaaaaaaaaa","status":"Running","config":{"user.agent-vm.image-check":"` + strings.Repeat("a", 64) + `"}}]`,
+				"malformed entry": `[{"name":"instance-session","status":"Running","created_at":"2026-11-20T00:00:00Z","config":{}}, "unexpected"]`,
+				"missing config":  `[{"name":"agent-vm-image-check-aaaaaaaaaaaa","status":"Running","created_at":"2026-11-20T00:00:00Z"}]`,
+				"malformed name":  `[{"name":7,"status":"Running","created_at":"2026-11-20T00:00:00Z","config":{}}]`,
 			}[name]
-			binDir := t.TempDir()
-			script := "#!/bin/sh\nprintf '%s\\n' '" + body + "'\n"
-			if err := os.WriteFile(filepath.Join(binDir, "incus"), []byte(script), 0o755); err != nil {
-				t.Fatal(err)
+			scan, err := scanVerificationBody(t, body)
+			if err == nil {
+				t.Fatalf("a broken inventory was accepted: %#v", scan)
 			}
-			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			scan, err := NewIncusClient(NewRunner(), "agents").ScanVerificationInstances(context.Background())
-			if err == nil && len(scan.Candidates) > 0 {
-				t.Fatalf("partial inventory produced deletion candidates: %#v", scan.Candidates)
-			}
-			if err == nil && name != "unparseable created_at" {
-				t.Fatalf("partial inventory was accepted: %#v", scan)
-			}
-			if err != nil && len(scan.Candidates) != 0 {
-				t.Fatalf("failed scan still returned candidates: %#v", scan.Candidates)
+			if len(scan.Candidates) != 0 || len(scan.Unattributed) != 0 {
+				t.Fatalf("a failed scan still returned instances: %#v", scan)
 			}
 		})
 	}
+}
+
+// An unreadable instance age is the one defect a whole-round error would hide:
+// the instance would vanish from both lists and never be reclaimed or reported.
+func TestScanVerificationInstancesDegradesAnUnreadableCreatedAt(t *testing.T) {
+	body := `[{"name":"agent-vm-image-check-aaaaaaaaaaaa","status":"Running","config":{"user.agent-vm.image-check":"` + strings.Repeat("a", 64) + `"}}]`
+	scan, err := scanVerificationBody(t, body)
+	if err != nil {
+		t.Fatalf("an unreadable created_at must degrade, not fail the round: %v", err)
+	}
+	if len(scan.Candidates) != 0 {
+		t.Fatalf("an instance without a usable age became a deletion candidate: %#v", scan.Candidates)
+	}
+	want := []string{"agent-vm-image-check-aaaaaaaaaaaa"}
+	if !reflect.DeepEqual(scan.Unattributed, want) {
+		t.Fatalf("unattributed = %#v, want %#v", scan.Unattributed, want)
+	}
+}
+
+func TestScanVerificationInstancesQueriesTheConfiguredProject(t *testing.T) {
+	binDir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "incus-argv")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$INCUS_ARGV_LOG\"\nprintf '%s\\n' '[]'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "incus"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("INCUS_ARGV_LOG", logPath)
+
+	if _, err := NewIncusClient(NewRunner(), "agents").ScanVerificationInstances(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	argv, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSpace(string(argv)), "\n")
+	want := []string{"query", "/1.0/instances?project=agents&recursion=2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("instance inventory query = %#v, want %#v", got, want)
+	}
+}
+
+func scanVerificationBody(t *testing.T, body string) (VerificationScan, error) {
+	t.Helper()
+	binDir := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' '" + body + "'\n"
+	if err := os.WriteFile(filepath.Join(binDir, "incus"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return NewIncusClient(NewRunner(), "agents").ScanVerificationInstances(context.Background())
 }
