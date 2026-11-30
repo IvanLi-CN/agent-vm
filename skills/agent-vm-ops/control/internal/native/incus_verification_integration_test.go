@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			t.Cleanup(func() {
 				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cleanupCancel()
-				if err := client.Delete(cleanupCtx, name); err != nil && !IsNotFound(err, name, project) {
+				if err := client.Delete(cleanupCtx, name); err != nil && !IsInstanceGone(err, name) {
 					t.Errorf("verification cleanup: %v", err)
 				}
 			})
@@ -55,9 +56,19 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			if !ok || settings["security.privileged"] != expected || settings["security.nesting"] != "true" || settings["boot.autostart"] != "false" {
 				t.Fatalf("verification execution mode was not explicitly configured: %#v", settings)
 			}
+			if config["ephemeral"] != true {
+				t.Fatalf("verification instance is not ephemeral: %#v", config["ephemeral"])
+			}
+			if settings["user.agent-vm.image-check"] != fingerprint {
+				t.Fatalf("verification instance carries no ownership marker: %#v", settings["user.agent-vm.image-check"])
+			}
 			profiles, ok := config["profiles"].([]any)
 			if !ok || len(profiles) != 0 {
 				t.Fatalf("verification inherited profiles: %#v", config["profiles"])
+			}
+			before, err := client.ScanVerificationInstances(ctx)
+			if err != nil {
+				t.Fatal(err)
 			}
 			devices, ok := config["expanded_devices"].(map[string]any)
 			if !ok || len(devices) != 1 {
@@ -74,6 +85,29 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			if !verification.Runtime || !verification.SyncTool || !verification.GuestReady {
 				t.Fatalf("image failed suitability verification: %+v", verification)
 			}
+			// VerifyImage must leave no instance of its own behind. Compare the
+			// inventory against itself rather than against absolute counts: this
+			// project may legitimately carry leftovers from earlier runs or from
+			// releases that predate the ownership marker.
+			after, err := client.ScanVerificationInstances(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(after, before) {
+				t.Fatalf("verification changed the instance inventory: before %#v after %#v", before, after)
+			}
+			if findVerificationCandidate(after, name) == nil {
+				t.Fatalf("the fixture instance is no longer attributable: %#v", after)
+			}
 		})
 	}
+}
+
+func findVerificationCandidate(scan VerificationScan, name string) *VerificationInstance {
+	for index := range scan.Candidates {
+		if scan.Candidates[index].Name == name {
+			return &scan.Candidates[index]
+		}
+	}
+	return nil
 }

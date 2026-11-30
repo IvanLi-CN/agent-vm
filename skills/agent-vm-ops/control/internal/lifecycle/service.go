@@ -91,27 +91,28 @@ type Service struct {
 	Memory    MemoryObserver
 	Release   *protocol.ReleaseMetadata
 
-	mu                sync.RWMutex
-	lockMu            sync.Mutex
-	actionLocks       map[string]*sync.Mutex
-	maintenance       sync.Mutex
-	activeMu          sync.Mutex
-	activeOps         map[string]int
-	admissionMu       sync.Mutex
-	lockDir           string
-	storageMu         sync.Mutex
-	storageReserved   int64
-	auditSummaryMu    sync.RWMutex
-	auditSummaryEpoch string
-	auditSummaryCache state.AuditSummary
-	resident          bool
-	ready             bool
-	sessionSweptAt    time.Time
-	wake              func()
-	mutationGate      func() bool
-	mutationChanges   func() <-chan struct{}
-	mutationCommit    func(func() error) error
-	trafficAccepting  atomic.Bool
+	mu                  sync.RWMutex
+	lockMu              sync.Mutex
+	actionLocks         map[string]*sync.Mutex
+	maintenance         sync.Mutex
+	activeMu            sync.Mutex
+	activeOps           map[string]int
+	admissionMu         sync.Mutex
+	lockDir             string
+	storageMu           sync.Mutex
+	storageReserved     int64
+	auditSummaryMu      sync.RWMutex
+	auditSummaryEpoch   string
+	auditSummaryCache   state.AuditSummary
+	resident            bool
+	ready               bool
+	sessionSweptAt      time.Time
+	wake                func()
+	mutationGate        func() bool
+	mutationChanges     func() <-chan struct{}
+	mutationCommit      func(func() error) error
+	trafficAccepting    atomic.Bool
+	verificationSweptAt time.Time
 }
 
 type internalCleanupContextKey struct{}

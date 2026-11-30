@@ -293,6 +293,16 @@ cached row 默认折叠，并提供 state filter。
 
 正式 guest 创建采用配置的 lifecycle profile；临时镜像验收从该 profile 仅读取特权、nesting、UID/GID 映射及 mknod/setxattr interception 设置。验收使用 `--no-profiles`，仅附带自己的 root disk，不继承生产网卡、宿主挂载或凭据；不得通过隐式切换运行模式来表达资源隔离。不同部署可以选择特权或非特权 profile，均应按相同模式完成镜像适用性与 Docker/SSH 验收。
 
+验收实例以 `ephemeral` 创建并写入 `user.agent-vm.image-check=<fingerprint>`，因此停机后由 Incus 回收；超出 2 分钟验收预算的实例由 age-GC 通道的清扫回收。清扫只在持有镜像存储锁时执行，只删除名字前缀与标记同时成立、标记值合法、年龄至少 15 分钟的实例，单轮最多 8 个且最多每小时一次。前缀相符但缺少合法标记的实例只会被记录为未归属，不会被删除。旧版本遗留、没有标记的实例需要人工核对后显式删除：
+
+```sh
+incus --project "$AGENT_VM_PROJECT" list --format csv -c ns | grep '^agent-vm-image-check-'
+incus --project "$AGENT_VM_PROJECT" config show <instance>
+incus --project "$AGENT_VM_PROJECT" info <instance>
+```
+
+`$AGENT_VM_PROJECT` 是本部署配置的 Incus project 名称。删除前必须同时满足：实例没有任何 `user.agent-vm.*` 键，未出现在 `agent-vm admin status` 的 task/lease 清单中，创建时间已超过清扫使用的 15 分钟阈值，且当前没有镜像导入或验收持有存储围栏。旧版本正在执行的验收实例同样没有标记，忽略创建时间与围栏条件会删掉一个活着的实例。还要先用 `incus --project "$AGENT_VM_PROJECT" storage volume list` 核对它占用的池卷。
+
 在明确授权的 Linux/Incus 运维环境执行以下集成测试。project、pool 和逗号分隔的镜像完整 fingerprint 必须由该环境的真实配置提供。测试只创建和清理自己的临时验收实例，不修改默认镜像或应用镜像目录。
 
 ```sh

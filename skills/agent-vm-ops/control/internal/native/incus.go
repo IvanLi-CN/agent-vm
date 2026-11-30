@@ -2,8 +2,6 @@ package native
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -138,6 +135,33 @@ func IsNotFound(err error, instance, project string) bool {
 	for _, label := range []string{"project", "projectname"} {
 		contextual := fmt.Sprintf("error: failed to fetch instance %q in %s %q: instance not found", instance, label, project)
 		if diagnostic == strings.ToLower(contextual) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsInstanceGone reports that a command failed only because the named instance
+// no longer exists. It is deliberately separate from IsNotFound: durable
+// destroy finalization requires the exact fetch diagnostic, while idempotent
+// cleanup of a disposable instance has to accept the same condition as Incus
+// reports it from other subcommands. Deleting a missing instance yields
+// `Failed checking instance exists "local:<name>": Failed to fetch instance
+// "<name>" in project "<p>": Instance not found`, so matching the whole line
+// would miss it. The instance name is still required to appear in the missing
+// diagnostic, and truncated output is never trusted.
+func IsInstanceGone(err error, instance string) bool {
+	var commandErr *CommandError
+	var exitErr *exec.ExitError
+	if !errors.As(err, &commandErr) || !errors.As(commandErr.Cause, &exitErr) || commandErr.Result.Code <= 0 || commandErr.Result.StdoutTruncated || commandErr.Result.StderrTruncated {
+		return false
+	}
+	if instance == "" {
+		return false
+	}
+	needle := fmt.Sprintf("failed to fetch instance %q", strings.ToLower(instance))
+	for _, line := range strings.Split(strings.ToLower(string(commandErr.Result.Stderr)), "\n") {
+		if strings.Contains(line, needle) && strings.Contains(line, "instance not found") {
 			return true
 		}
 	}
@@ -300,40 +324,6 @@ func (c *IncusClient) Init(ctx context.Context, image, name string, ownership ma
 	sort.Strings(keys)
 	for _, key := range keys {
 		args = append(args, "--config", key+"="+ownership[key])
-	}
-	return c.run(ctx, args...)
-}
-
-// InitVerification copies only namespace-related settings from the configured
-// lifecycle profile. It never inherits its devices, mounts or network access.
-func (c *IncusClient) InitVerification(ctx context.Context, image, name string) error {
-	profile := c.Profile
-	if profile == "" {
-		profile = "default"
-	}
-	value, err := c.jsonQuery(ctx, "/1.0/profiles/"+url.PathEscape(profile), c.Project)
-	if err != nil {
-		return fmt.Errorf("read verification runtime profile: %w", err)
-	}
-	settings, ok := value["config"].(map[string]any)
-	if !ok {
-		return errors.New("verification runtime profile has no config object")
-	}
-	args := []string{"init", image, name, "--no-profiles"}
-	if c.Pool != "" {
-		args = append(args, "--storage", c.Pool)
-	}
-	args = append(args, "--config", "boot.autostart=false")
-	for _, key := range []string{"security.privileged", "security.nesting", "security.idmap.base", "security.idmap.size", "security.idmap.isolated", "security.syscalls.intercept.mknod", "security.syscalls.intercept.setxattr"} {
-		if value, exists := settings[key]; exists {
-			text, ok := value.(string)
-			if !ok {
-				return fmt.Errorf("verification runtime profile %s must be a string", key)
-			}
-			args = append(args, "--config", key+"="+text)
-		} else if key == "security.privileged" || key == "security.nesting" {
-			args = append(args, "--config", key+"=false")
-		}
 	}
 	return c.run(ctx, args...)
 }
@@ -587,81 +577,6 @@ func (c *IncusClient) DeleteImage(ctx context.Context, fingerprint string) error
 	return nil
 }
 
-func (c *IncusClient) VerifyImage(ctx context.Context, fingerprint string, requiredTools []string) (verification ImageVerification, returnErr error) {
-	if !imageFingerprintPattern.MatchString(fingerprint) {
-		return ImageVerification{}, errors.New("invalid image fingerprint")
-	}
-	name, err := verificationInstanceName()
-	if err != nil {
-		return ImageVerification{}, err
-	}
-	cleanup := func() error {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		err := c.Delete(cleanupCtx, name)
-		if err != nil && IsNotFound(err, name, c.Project) {
-			return nil
-		}
-		return err
-	}
-	defer func() {
-		if cleanupErr := cleanup(); cleanupErr != nil {
-			if returnErr == nil {
-				returnErr = &UncertainError{Cause: cleanupErr}
-				return
-			}
-			returnErr = &UncertainError{Cause: errors.Join(returnErr, cleanupErr)}
-		}
-	}()
-	verifyCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	if err := c.InitVerification(verifyCtx, fingerprint, name); err != nil {
-		return ImageVerification{}, &UncertainError{Cause: err}
-	}
-	for _, limit := range []struct{ key, value string }{
-		{key: "limits.cpu", value: "1"},
-		{key: "limits.memory", value: "512MiB"},
-		{key: "limits.processes", value: "256"},
-	} {
-		if err := c.ConfigSet(verifyCtx, name, limit.key, limit.value); err != nil {
-			return ImageVerification{}, &UncertainError{Cause: err}
-		}
-	}
-	if err := c.DeviceSet(verifyCtx, name, "root", "size", "8GiB"); err != nil {
-		return ImageVerification{}, &UncertainError{Cause: err}
-	}
-	if err := c.Start(verifyCtx, name); err != nil {
-		return ImageVerification{}, &UncertainError{Cause: err}
-	}
-	tools := uniqueVerificationTools(requiredTools)
-	probeArgs := []string{"sh", "-c", verificationScript, "agent-vm-image-check"}
-	probeArgs = append(probeArgs, tools...)
-	result, err := c.Exec(verifyCtx, name, probeArgs, nil)
-	if err != nil {
-		return ImageVerification{}, &UncertainError{Cause: err}
-	}
-	seen := map[string]bool{}
-	for _, line := range strings.Split(string(result.Stdout), "\n") {
-		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
-		if !found || (value != "true" && value != "false") {
-			continue
-		}
-		seen[key] = true
-		switch key {
-		case "runtime":
-			verification.Runtime = value == "true"
-		case "sync_tool":
-			verification.SyncTool = value == "true"
-		case "guest_ready":
-			verification.GuestReady = value == "true"
-		}
-	}
-	if !seen["runtime"] || !seen["sync_tool"] || !seen["guest_ready"] {
-		return ImageVerification{}, &UncertainError{Cause: errors.New("image verification output is incomplete")}
-	}
-	return verification, nil
-}
-
 func (c *IncusClient) ConfigSet(ctx context.Context, name, key, value string) error {
 	return c.run(ctx, "config", "set", name, key+"="+value)
 }
@@ -834,24 +749,6 @@ var (
 	incusRemotePattern      = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 )
 
-const verificationScript = `set -eu
-runtime=false
-sync_tool=false
-guest_ready=true
-missing=false
-for tool in "$@"; do
-  if command -v "$tool" >/dev/null 2>&1; then
-    if [ "$tool" = "bun" ]; then runtime=true; fi
-    if [ "$tool" = "rsync" ]; then sync_tool=true; fi
-  else
-    missing=true
-  fi
-done
-printf 'runtime=%s\n' "$runtime"
-printf 'sync_tool=%s\n' "$sync_tool"
-if [ "$missing" = true ]; then guest_ready=false; fi
-printf 'guest_ready=%s\n' "$guest_ready"`
-
 func createImageStagingDirectory(path string) (string, error) {
 	if err := validatePrivateStagingDirectory(path); err != nil {
 		return "", err
@@ -962,30 +859,6 @@ func parseImageInfo(value map[string]any) (ImageInfo, error) {
 		}
 	}
 	return ImageInfo{Fingerprint: fingerprint, Architecture: architecture, InstanceType: instanceType, SizeBytes: sizeBytes, Properties: properties}, nil
-}
-
-func verificationInstanceName() (string, error) {
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return "", err
-	}
-	return "agent-vm-image-check-" + hex.EncodeToString(suffix[:]), nil
-}
-
-func uniqueVerificationTools(values []string) []string {
-	result := []string{"bun", "rsync"}
-	seen := map[string]struct{}{"bun": {}, "rsync": {}}
-	for _, value := range values {
-		if value == "" {
-			continue
-		}
-		if _, exists := seen[value]; exists {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
 }
 
 func ParseStatus(value map[string]any) (string, error) {
