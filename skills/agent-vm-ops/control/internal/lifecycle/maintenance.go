@@ -80,6 +80,11 @@ func (s *Service) RunMaintenance(ctx context.Context, lane string) error {
 		cancelSweep()
 		page, err = s.reconcileMaintenancePageWithCursor(workCtx, laneCursor.ScanAfterTaskID, laneCursor.ScanAfterOperationAt, laneCursor.ScanAfterOperationID)
 	} else {
+		// Reclaim leftover verification instances before the age-GC page, which
+		// is allowed to consume the whole lane budget.
+		sweepCtx, cancelSweep := context.WithTimeout(workCtx, maintenanceBudget/4)
+		s.sweepVerificationInstances(sweepCtx, now)
+		cancelSweep()
 		page, err = s.ageGCMaintenancePage(workCtx, laneCursor.ScanAfterTaskID)
 	}
 	if err == nil && (mutationLost() || !s.mutationAllowed()) {

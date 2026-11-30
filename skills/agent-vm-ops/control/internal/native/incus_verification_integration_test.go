@@ -55,6 +55,12 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			if !ok || settings["security.privileged"] != expected || settings["security.nesting"] != "true" || settings["boot.autostart"] != "false" {
 				t.Fatalf("verification execution mode was not explicitly configured: %#v", settings)
 			}
+			if config["ephemeral"] != true {
+				t.Fatalf("verification instance is not ephemeral: %#v", config["ephemeral"])
+			}
+			if settings["user.agent-vm.image-check"] != fingerprint {
+				t.Fatalf("verification instance carries no ownership marker: %#v", settings["user.agent-vm.image-check"])
+			}
 			profiles, ok := config["profiles"].([]any)
 			if !ok || len(profiles) != 0 {
 				t.Fatalf("verification inherited profiles: %#v", config["profiles"])
@@ -73,6 +79,18 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			}
 			if !verification.Runtime || !verification.SyncTool || !verification.GuestReady {
 				t.Fatalf("image failed suitability verification: %+v", verification)
+			}
+			// VerifyImage must leave no instance of its own behind: only the
+			// fixture instance created above may still be attributable.
+			scan, err := client.ScanVerificationInstances(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(scan.Candidates) != 1 || scan.Candidates[0].Name != name {
+				t.Fatalf("verification instance survived its check: %#v", scan)
+			}
+			if len(scan.Unattributed) != 0 {
+				t.Fatalf("verification left unattributed instances: %#v", scan.Unattributed)
 			}
 		})
 	}

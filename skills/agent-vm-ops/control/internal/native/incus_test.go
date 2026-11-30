@@ -277,7 +277,8 @@ func TestIncusVerificationInitCopiesOnlyRuntimeSettingsWithoutProductionDevices(
 	t.Setenv("INCUS_ARGV_LOG", logPath)
 
 	client := NewIncusClient(NewRunner(), "agents", ClientOptions{Profile: "production", Network: "agentsbr0", Pool: "agents"})
-	if err := client.InitVerification(context.Background(), "image-fingerprint", "image-check"); err != nil {
+	fingerprint := strings.Repeat("a", 64)
+	if err := client.InitVerification(context.Background(), fingerprint, "image-check"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(logPath)
@@ -285,9 +286,16 @@ func TestIncusVerificationInitCopiesOnlyRuntimeSettingsWithoutProductionDevices(
 		t.Fatal(err)
 	}
 	got := strings.Split(strings.TrimSpace(string(data)), "\n")
-	want := []string{"--project", "agents", "init", "image-fingerprint", "image-check", "--no-profiles", "--storage", "agents", "--config", "boot.autostart=false", "--config", "security.privileged=false", "--config", "security.nesting=true", "--config", "security.idmap.base=65536", "--config", "security.idmap.size=65536"}
+	want := []string{"--project", "agents", "init", fingerprint, "image-check", "--no-profiles", "--ephemeral", "--storage", "agents", "--config", "boot.autostart=false", "--config", "user.agent-vm.image-check=" + fingerprint, "--config", "security.privileged=false", "--config", "security.nesting=true", "--config", "security.idmap.base=65536", "--config", "security.idmap.size=65536"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("incus argv = %#v, want %#v", got, want)
+	}
+}
+
+func TestIncusVerificationInitRejectsANonFingerprintImage(t *testing.T) {
+	client := NewIncusClient(NewRunner(), "agents", ClientOptions{Pool: "agents"})
+	if err := client.InitVerification(context.Background(), "image-fingerprint", "image-check"); err == nil {
+		t.Fatal("a non-fingerprint image was accepted for verification")
 	}
 }
 
@@ -500,11 +508,100 @@ func TestIncusVerificationRuntimeProfileFailureDoesNotCreateContainer(t *testing
 			t.Setenv("PROFILE_RESPONSE", output)
 			t.Setenv("MUTATION_LOG", log)
 			client := NewIncusClient(NewRunner(), "agents", ClientOptions{Profile: "runtime", Pool: "pool"})
-			if err := client.InitVerification(context.Background(), "image", "check"); err == nil {
+			if err := client.InitVerification(context.Background(), strings.Repeat("c", 64), "check"); err == nil {
 				t.Fatal("invalid runtime profile must fail")
 			}
 			if _, err := os.Stat(log); !os.IsNotExist(err) {
 				t.Fatalf("invalid profile caused native mutation: %v", err)
+			}
+		})
+	}
+}
+
+func TestScanVerificationInstancesSeparatesOwnedFromUnattributed(t *testing.T) {
+	binDir := t.TempDir()
+	script := `#!/bin/sh
+printf '%s\n' '[
+  {"name":"instance-session","status":"Running","created_at":"2026-11-20T00:00:00Z","config":{"user.agent-vm.managed":"native-v1"}},
+  {"name":"agent-vm-image-check-aaaaaaaaaaaa","status":"Running","created_at":"2026-11-20T00:00:00Z","config":{"user.agent-vm.image-check":"` + strings.Repeat("a", 64) + `"}},
+  {"name":"agent-vm-image-check-bbbbbbbbbbbb","status":"Stopped","created_at":"2026-11-21T00:00:00Z","config":{"user.agent-vm.image-check":"` + strings.Repeat("b", 64) + `"}}
+]'
+`
+	if err := os.WriteFile(filepath.Join(binDir, "incus"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	client := NewIncusClient(NewRunner(), "agents")
+	scan, err := client.ScanVerificationInstances(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scan.Unattributed) != 0 {
+		t.Fatalf("unexpected unattributed instances: %#v", scan.Unattributed)
+	}
+	if len(scan.Candidates) != 2 {
+		t.Fatalf("candidates = %#v", scan.Candidates)
+	}
+	if scan.Candidates[0].Name != "agent-vm-image-check-aaaaaaaaaaaa" || scan.Candidates[0].Fingerprint != strings.Repeat("a", 64) || scan.Candidates[0].CreatedAt.IsZero() {
+		t.Fatalf("first candidate = %#v", scan.Candidates[0])
+	}
+	if scan.Candidates[1].Status != "Stopped" {
+		t.Fatalf("second candidate = %#v", scan.Candidates[1])
+	}
+}
+
+func TestScanVerificationInstancesNeverTrustsTheNameAlone(t *testing.T) {
+	binDir := t.TempDir()
+	script := `#!/bin/sh
+printf '%s\n' '[
+  {"name":"agent-vm-image-check-cccccccccccc","status":"Stopped","created_at":"2026-11-20T00:00:00Z","config":{}},
+  {"name":"instance-session","status":"Stopped","created_at":"2026-11-20T00:00:00Z","config":{"user.agent-vm.image-check":"` + strings.Repeat("d", 64) + `"}},
+  {"name":"agent-vm-image-check-dddddddddddd","status":"Stopped","created_at":"2026-11-20T00:00:00Z","config":{"user.agent-vm.image-check":"not-a-fingerprint"}}
+]'
+`
+	if err := os.WriteFile(filepath.Join(binDir, "incus"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	scan, err := NewIncusClient(NewRunner(), "agents").ScanVerificationInstances(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scan.Candidates) != 0 {
+		t.Fatalf("unproven instances were offered for deletion: %#v", scan.Candidates)
+	}
+	want := []string{"agent-vm-image-check-cccccccccccc", "agent-vm-image-check-dddddddddddd", "instance-session"}
+	if !reflect.DeepEqual(scan.Unattributed, want) {
+		t.Fatalf("unattributed = %#v, want %#v", scan.Unattributed, want)
+	}
+}
+
+func TestScanVerificationInstancesRejectsAPartialInventory(t *testing.T) {
+	for _, name := range []string{"malformed entry", "missing config", "malformed name", "unparseable created_at"} {
+		t.Run(name, func(t *testing.T) {
+			body := map[string]string{
+				"malformed entry":        `[{"name":"instance-session","status":"Running","created_at":"2026-11-20T00:00:00Z","config":{}}, "unexpected"]`,
+				"missing config":         `[{"name":"agent-vm-image-check-aaaaaaaaaaaa","status":"Running","created_at":"2026-11-20T00:00:00Z"}]`,
+				"malformed name":         `[{"name":7,"status":"Running","created_at":"2026-11-20T00:00:00Z","config":{}}]`,
+				"unparseable created_at": `[{"name":"agent-vm-image-check-aaaaaaaaaaaa","status":"Running","config":{"user.agent-vm.image-check":"` + strings.Repeat("a", 64) + `"}}]`,
+			}[name]
+			binDir := t.TempDir()
+			script := "#!/bin/sh\nprintf '%s\\n' '" + body + "'\n"
+			if err := os.WriteFile(filepath.Join(binDir, "incus"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			scan, err := NewIncusClient(NewRunner(), "agents").ScanVerificationInstances(context.Background())
+			if err == nil && len(scan.Candidates) > 0 {
+				t.Fatalf("partial inventory produced deletion candidates: %#v", scan.Candidates)
+			}
+			if err == nil && name != "unparseable created_at" {
+				t.Fatalf("partial inventory was accepted: %#v", scan)
+			}
+			if err != nil && len(scan.Candidates) != 0 {
+				t.Fatalf("failed scan still returned candidates: %#v", scan.Candidates)
 			}
 		})
 	}
