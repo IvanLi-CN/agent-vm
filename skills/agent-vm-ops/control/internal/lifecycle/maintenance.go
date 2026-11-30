@@ -67,6 +67,9 @@ func (s *Service) RunMaintenance(ctx context.Context, lane string) error {
 	} else if parseErr != nil {
 		return protocol.NewError("state_unverified", "maintenance cursor deadline is invalid", map[string]any{"lane": lane})
 	}
+	// Keep the stored lane to decide afterwards whether this round changed
+	// anything durable. The stamp alone never counts as a change.
+	previousLane := *laneCursor
 
 	workCtx, cancel := context.WithTimeout(workCtx, maintenanceBudget)
 	defer cancel()
@@ -139,6 +142,12 @@ func (s *Service) RunMaintenance(ctx context.Context, lane string) error {
 	if mutationLost() || !s.mutationAllowed() {
 		return controllerLeaseLostError(err)
 	}
+	if !maintenanceLaneChanged(previousLane, *laneCursor, err == nil) {
+		// A healthy round that changed nothing must not rewrite the state
+		// authority: the write would advance state_epoch and make every
+		// observation spanning it look concurrently modified.
+		return err
+	}
 	if cursorErr := s.commitMutationContext(ctx, func() error {
 		return s.Store.SetMaintenanceCursor(ctx, cursor)
 	}); cursorErr != nil {
@@ -157,6 +166,19 @@ func maintenanceLane(cursor *state.MaintenanceCursor, lane string) *state.Mainte
 		return &cursor.AgeGC
 	}
 	return &cursor.Reconcile
+}
+
+// maintenanceLaneChanged reports whether this round produced a durable change.
+// UpdatedAt records when something changed, and a successful round stamps its
+// own attempt time; neither is a state change, so a healthy idle round stays out
+// of the state authority. A failed round keeps its backoff deadline, which must
+// be persisted so the bounded retry schedule survives a restart.
+func maintenanceLaneChanged(previous, next state.MaintenanceLane, succeeded bool) bool {
+	previous.UpdatedAt, next.UpdatedAt = "", ""
+	if succeeded {
+		previous.NextAttemptAt, next.NextAttemptAt = "", ""
+	}
+	return previous != next
 }
 
 func maintenanceBackoff(attempt int) time.Duration {
