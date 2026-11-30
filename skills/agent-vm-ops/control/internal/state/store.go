@@ -535,6 +535,19 @@ func (tx *Tx) execWithoutEpoch(query string, args ...any) (sql.Result, error) {
 	return tx.execWithEpoch(false, query, args...)
 }
 
+// execBookkeeping writes scheduler bookkeeping that is not part of the business
+// state contract, so it advances neither epoch. The maintenance cursor is
+// rewritten on every round; counting that as a business change made any
+// observation spanning a round look inconsistent. The row is still durable and
+// still replicated by the remote backend, which diffs the mirror snapshot
+// instead of trusting these flags.
+func (tx *Tx) execBookkeeping(query string, args ...any) (sql.Result, error) {
+	if tx.closed {
+		return nil, errors.New("transaction is closed")
+	}
+	return tx.conn.ExecContext(context.Background(), query, args...)
+}
+
 func (tx *Tx) execWithEpoch(advanceEpoch bool, query string, args ...any) (sql.Result, error) {
 	if tx.closed {
 		return nil, errors.New("transaction is closed")
@@ -595,6 +608,24 @@ func (s *Store) SetMeta(ctx context.Context, key, value string) error {
 			return err
 		}
 		_, err = tx.exec("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
+		return err
+	})
+}
+
+// SetBookkeepingMeta persists scheduler bookkeeping without advancing
+// state_epoch. An identical value is not written at all, so a healthy round
+// leaves the state authority untouched.
+func (s *Store) SetBookkeepingMeta(ctx context.Context, key, value string) error {
+	return s.withWrite(ctx, func(tx *Tx) error {
+		var current string
+		err := tx.conn.QueryRowContext(ctx, "SELECT value FROM meta WHERE key = ?", key).Scan(&current)
+		if err == nil && current == value {
+			return nil
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		_, err = tx.execBookkeeping("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
 		return err
 	})
 }
@@ -673,7 +704,10 @@ func (s *Store) SetMaintenanceCursor(ctx context.Context, cursor MaintenanceCurs
 	if err != nil {
 		return err
 	}
-	return s.SetMeta(ctx, MaintenanceCursorMetaKey, string(raw))
+	// The cursor is scheduler bookkeeping, not business state: persisting it must
+	// not advance state_epoch, or every observation that spans a maintenance
+	// round would look like a concurrent business change.
+	return s.SetBookkeepingMeta(ctx, MaintenanceCursorMetaKey, string(raw))
 }
 
 func generationMetaKey(sessionID string) string {

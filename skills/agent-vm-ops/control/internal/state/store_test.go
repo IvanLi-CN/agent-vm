@@ -712,3 +712,47 @@ func TestMarkHistoricalUnknownReconciledPreservesJournal(t *testing.T) {
 		t.Fatalf("reconciled operation remains a startup blocker: %#v", unknown)
 	}
 }
+
+func TestMaintenanceCursorBookkeepingDoesNotAdvanceStateEpoch(t *testing.T) {
+	store, err := OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	before, err := store.StateEpoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	cursor := DefaultMaintenanceCursor(now)
+	if err := store.SetMaintenanceCursor(ctx, cursor); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.StateEpoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("persisting the maintenance cursor advanced the business epoch: %q -> %q", before, after)
+	}
+	loaded, err := store.MaintenanceCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Reconcile.NextAttemptAt != now.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("cursor was not persisted: %#v", loaded.Reconcile)
+	}
+	// Business metadata still advances the epoch, so the exemption stays
+	// limited to scheduler bookkeeping.
+	if err := store.SetMeta(ctx, "operator-note", "value"); err != nil {
+		t.Fatal(err)
+	}
+	business, err := store.StateEpoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if business == after {
+		t.Fatal("an ordinary metadata write stopped advancing the state epoch")
+	}
+}

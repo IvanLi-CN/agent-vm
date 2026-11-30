@@ -106,7 +106,7 @@ Deployd SQLite 只保存最新观测快照，不保存每次轮询。它用于�
 
 `admin-metrics` 是容量输入合同：`observation_epoch` 是采样结束时的持久状态 epoch，`observation_consistent` 表示原生探测期间 epoch 是否保持一致，`observation_attempts` 是有界重试次数，`observed_at` 是采样窗口开始时间，`up` 是控制服务读取成功标记。`resources` 表示逻辑准入，`default_admission` 表示默认请求及物理成本，`ct_cpu` 和 `ct_memory` 表示控制环境观测，`pending_operations` 列出原生结果仍不确定的 journal 项。
 
-持久状态事务应保持短小，原生探测在事务和锁外执行；rqlite 切换后通过线性一致读取比较探测前后的 epoch。只有新鲜度明确可接受的原生观测才可采用较弱的一致性。epoch 只在写事务提交时改变，成功读取或无修改事务不能改变它。Deployd 必须保留 `observation_consistent=false` 和警告，不能将混合快照呈现为权威结果。读取、解析或验证失败必须暴露相应来源失败；`null`、缺失或未验证的限制、内存压力和 CPU PSI 都不能转换为零。
+持久状态事务应保持短小，原生探测在事务和锁外执行；rqlite 切换后通过线性一致读取比较探测前后的 epoch。只有新鲜度明确可接受的原生观测才可采用较弱的一致性。epoch 只在写事务提交时改变，成功读取或无修改事务不能改变它。调度簿记（维护游标）不属于业务状态，其持久化不得推进 epoch；否则跨过一轮的清单观测会被误判为并发修改。Deployd 必须保留 `observation_consistent=false` 和警告，不能将混合快照呈现为权威结果。读取、解析或验证失败必须暴露相应来源失败；`null`、缺失或未验证的限制、内存压力和 CPU PSI 都不能转换为零。
 
 Deployd 将 `admin-metrics` 和 `admin-status` 作为独立采样通道。缓慢或不可用的 `admin-status` 请求不得擦除有效容量指标；失败的清单观测必须移除或失效任务行，不能静默保留过期清单。容量采样失败必须独立报告，不能被新完成的清单采样掩盖。各来源的时间戳与健康诊断必须与汇总的 `agent_vm_up` 区分。
 
