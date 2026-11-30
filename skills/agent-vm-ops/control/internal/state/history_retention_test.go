@@ -1,0 +1,280 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func openRetentionStore(t *testing.T) *Store {
+	t.Helper()
+	store, err := OpenForTest(filepath.Join(t.TempDir(), "retention.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
+func seedOperation(t *testing.T, store *Store, id, session, createdAt string, response map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionArg any
+	if session != "" {
+		sessionArg = session
+	}
+	if err := store.withWrite(context.Background(), func(tx *Tx) error {
+		_, err := tx.exec("INSERT INTO operations(operation_id, action, session_id, generation, response_json, created_at) VALUES(?, 'acquire', ?, 1, ?, ?)", id, sessionArg, string(raw), createdAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedAudit(t *testing.T, store *Store, createdAt string, detail map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.withWrite(context.Background(), func(tx *Tx) error {
+		_, err := tx.exec("INSERT INTO audit(action, task_id, session_id, generation, outcome, detail_json, created_at) VALUES('acquire', NULL, NULL, 1, 'success', ?, ?)", string(raw), createdAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedManagementOperation(t *testing.T, store *Store, id, status, updatedAt string) {
+	t.Helper()
+	if err := store.withWrite(context.Background(), func(tx *Tx) error {
+		_, err := tx.exec(`INSERT INTO management_operations(operation_id, action, target_kind, target_id, actor, reason, phase, status, request_json, result_json, error_json, created_at, updated_at)
+VALUES(?, 'vm_action', 'vm', 'target', 'operator', 'reason', 'completed', ?, '{}', NULL, NULL, ?, ?)`, id, status, updatedAt, updatedAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedManagementAudit(t *testing.T, store *Store, id, operationID, occurredAt string) {
+	t.Helper()
+	var operationArg any
+	if operationID != "" {
+		operationArg = operationID
+	}
+	if err := store.withWrite(context.Background(), func(tx *Tx) error {
+		_, err := tx.exec(`INSERT INTO management_audit(event_id, operation_id, action, actor, reason, target_json, outcome, phase, detail_json, occurred_at)
+VALUES(?, ?, 'vm_action', 'operator', 'reason', '{}', 'succeeded', 'completed', NULL, ?)`, id, operationArg, occurredAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func historyCounts(t *testing.T, store *Store) HistoryRecycled {
+	t.Helper()
+	ctx := context.Background()
+	var counts HistoryRecycled
+	err := store.withRead(ctx, func(conn *sql.Conn) error {
+		for _, entry := range []struct {
+			query  string
+			target *int64
+		}{
+			{"SELECT COUNT(*) FROM operations", &counts.Operations},
+			{"SELECT COUNT(*) FROM audit", &counts.Audit},
+			{"SELECT COUNT(*) FROM management_operations", &counts.ManagementOperations},
+			{"SELECT COUNT(*) FROM management_audit", &counts.ManagementAudit},
+		} {
+			if err := conn.QueryRowContext(ctx, entry.query).Scan(entry.target); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return counts
+}
+
+func TestRecycleFinishedHistoryRespectsRetentionBoundary(t *testing.T) {
+	store := openRetentionStore(t)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := 30 * 24 * time.Hour
+	cutoff := now.Add(-retention)
+	seedOperation(t, store, "old", "s-old", cutoff.Add(-time.Nanosecond).Format(time.RFC3339Nano), map[string]any{"outcome": "success"})
+	seedOperation(t, store, "boundary", "s-boundary", cutoff.Format(time.RFC3339Nano), map[string]any{"outcome": "success"})
+	seedOperation(t, store, "fresh", "s-fresh", cutoff.Add(time.Hour).Format(time.RFC3339Nano), map[string]any{"outcome": "success"})
+
+	recycled, err := store.RecycleFinishedHistory(context.Background(), now, retention, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recycled.Operations != 1 {
+		t.Fatalf("recycled operations = %d, want 1", recycled.Operations)
+	}
+	for id, wantPresent := range map[string]bool{"old": false, "boundary": true, "fresh": true} {
+		operation, err := store.GetOperation(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (operation != nil) != wantPresent {
+			t.Fatalf("operation %s present=%t, want %t", id, operation != nil, wantPresent)
+		}
+	}
+}
+
+func TestRecycleFinishedHistoryKeepsPendingAndUnreconciledUnknown(t *testing.T) {
+	store := openRetentionStore(t)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := 30 * 24 * time.Hour
+	old := now.Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+	unknown := map[string]any{"outcome": "error", "error": map[string]any{"code": "operation_outcome_unknown"}}
+	reconciled := map[string]any{"outcome": "error", "error": map[string]any{"code": "operation_outcome_unknown"}, "_historical_reconciled": map[string]any{"status": "reconciled"}}
+	seedOperation(t, store, "pending", "s-pending", old, map[string]any{"outcome": "pending"})
+	seedOperation(t, store, "unknown", "s-unknown", old, unknown)
+	seedOperation(t, store, "unknown-reconciled", "s-unknown-reconciled", old, reconciled)
+	seedOperation(t, store, "failed", "s-failed", old, map[string]any{"outcome": "error", "error": map[string]any{"code": "native_failed"}})
+
+	recycled, err := store.RecycleFinishedHistory(context.Background(), now, retention, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recycled.Operations != 2 {
+		t.Fatalf("recycled operations = %d, want 2", recycled.Operations)
+	}
+	for id, wantPresent := range map[string]bool{
+		"pending": true, "unknown": true, "unknown-reconciled": false, "failed": false,
+	} {
+		operation, err := store.GetOperation(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (operation != nil) != wantPresent {
+			t.Fatalf("operation %s present=%t, want %t", id, operation != nil, wantPresent)
+		}
+	}
+}
+
+func TestRecycleFinishedHistoryKeepsWitnessForPendingSession(t *testing.T) {
+	store := openRetentionStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := 30 * 24 * time.Hour
+	old := now.Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+	seedOperation(t, store, "pending", "shared", old, map[string]any{"outcome": "pending"})
+	seedOperation(t, store, "witness", "shared", old, map[string]any{"outcome": "success"})
+
+	if _, err := store.RecycleFinishedHistory(ctx, now, retention, 0); err != nil {
+		t.Fatal(err)
+	}
+	witness, err := store.GetOperation(ctx, "witness")
+	if err != nil || witness == nil {
+		t.Fatalf("later successful witness was recycled while a pending intent still needs it: %v", err)
+	}
+	later, err := store.HasLaterSuccessfulSessionOperation(ctx, "pending")
+	if err != nil || !later {
+		t.Fatalf("witness lookup broke after recycling: %t %v", later, err)
+	}
+
+	if err := store.RecordOperation(ctx, "pending", "acquire", new("shared"), new(int64(1)), map[string]any{"outcome": "success"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecycleFinishedHistory(ctx, now, retention, 0); err != nil {
+		t.Fatal(err)
+	}
+	witness, err = store.GetOperation(ctx, "witness")
+	if err != nil || witness != nil {
+		t.Fatalf("witness survived after the pending intent was resolved: %#v %v", witness, err)
+	}
+}
+
+func TestRecycleFinishedHistoryBatchesBounded(t *testing.T) {
+	store := openRetentionStore(t)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := 30 * 24 * time.Hour
+	old := now.Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+	const seeded = 12
+	for index := range seeded {
+		suffix := fmt.Sprintf("%02d", index)
+		seedOperation(t, store, "op-"+suffix, "session-"+suffix, old, map[string]any{"outcome": "success"})
+	}
+	var total int64
+	for round := range seeded {
+		recycled, err := store.RecycleFinishedHistory(context.Background(), now, retention, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recycled.Operations > 5 {
+			t.Fatalf("round %d deleted %d rows, want at most 5", round, recycled.Operations)
+		}
+		total += recycled.Operations
+		if total == seeded {
+			break
+		}
+	}
+	if total != seeded {
+		t.Fatalf("bounded rounds deleted %d of %d rows", total, seeded)
+	}
+	if counts := historyCounts(t, store); counts.Operations != 0 {
+		t.Fatalf("operations remaining = %d, want 0", counts.Operations)
+	}
+}
+
+func TestRecycleFinishedHistoryRecyclesTerminalManagementRows(t *testing.T) {
+	store := openRetentionStore(t)
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := 30 * 24 * time.Hour
+	old := now.Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+	for _, status := range []string{"succeeded", "failed", "outcome_unknown"} {
+		seedManagementOperation(t, store, "terminal-"+status, status, old)
+		seedManagementAudit(t, store, "audit-"+status, "terminal-"+status, old)
+	}
+	for _, status := range []string{"awaiting_upload", "queued", "running", "reconciling"} {
+		seedManagementOperation(t, store, "live-"+status, status, old)
+		seedManagementAudit(t, store, "audit-"+status, "live-"+status, old)
+	}
+	seedOperation(t, store, "unknown-pending", "s-unknown-pending", old, map[string]any{"outcome": "pending"})
+	seedAudit(t, store, old, map[string]any{"phase": "dispatch"})
+	seedAudit(t, store, old, map[string]any{"phase": "native-worker-quiescence", "operation_id": "unknown-pending"})
+
+	recycled, err := store.RecycleFinishedHistory(context.Background(), now, retention, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recycled.ManagementOperations != 3 || recycled.ManagementAudit != 3 {
+		t.Fatalf("recycled management rows = %+v, want 3 operations and 3 audit events", recycled)
+	}
+	if recycled.Audit != 1 {
+		t.Fatalf("recycled audit rows = %d, want 1; recovery evidence for a pending operation must survive", recycled.Audit)
+	}
+	for _, status := range []string{"awaiting_upload", "queued", "running", "reconciling"} {
+		operation, err := store.GetManagementOperation(context.Background(), "live-"+status)
+		if err != nil || operation == nil {
+			t.Fatalf("live management operation %s was recycled: %v", status, err)
+		}
+	}
+	for _, status := range []string{"succeeded", "failed", "outcome_unknown"} {
+		operation, err := store.GetManagementOperation(context.Background(), "terminal-"+status)
+		if err != nil || operation != nil {
+			t.Fatalf("terminal management operation %s survived: %#v %v", status, operation, err)
+		}
+	}
+}
+
+func TestRecycleFinishedHistoryRejectsMissingBoundary(t *testing.T) {
+	store := openRetentionStore(t)
+	if _, err := store.RecycleFinishedHistory(context.Background(), time.Time{}, time.Hour, 0); err == nil {
+		t.Fatal("zero retention boundary was accepted")
+	}
+	if _, err := store.RecycleFinishedHistory(context.Background(), time.Now(), 0, 0); err == nil {
+		t.Fatal("zero retention window was accepted")
+	}
+}

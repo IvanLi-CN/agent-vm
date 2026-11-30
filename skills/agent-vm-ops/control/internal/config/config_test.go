@@ -395,3 +395,16 @@ func TestUnifiedWebExampleDoesNotRequireLegacyPeerBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStateHistoryRetentionDefaultsToThirtyDays(t *testing.T) {
+	value := Defaults()
+	want := int64(30 * 24 * 60 * 60)
+	if value.StateHistoryRetentionSeconds != want {
+		t.Fatalf("state history retention default = %d, want %d", value.StateHistoryRetentionSeconds, want)
+	}
+	invalid := validConfig()
+	invalid.StateHistoryRetentionSeconds = 0
+	if err := invalid.Validate(); err == nil || !strings.Contains(err.Error(), "state_history_retention_seconds") {
+		t.Fatalf("zero retention window error = %v", err)
+	}
+}

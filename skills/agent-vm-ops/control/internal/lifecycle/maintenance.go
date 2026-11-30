@@ -80,6 +80,12 @@ func (s *Service) RunMaintenance(ctx context.Context, lane string) error {
 		cancelSweep()
 		page, err = s.reconcileMaintenancePageWithCursor(workCtx, laneCursor.ScanAfterTaskID, laneCursor.ScanAfterOperationAt, laneCursor.ScanAfterOperationID)
 	} else {
+		// History recycling runs first for the same reason: the age-GC page
+		// spends the whole budget on task cleanup, so anything after it would
+		// already have an expired context.
+		sweepCtx, cancelSweep := context.WithTimeout(workCtx, maintenanceBudget/4)
+		s.recycleFinishedHistory(sweepCtx, now)
+		cancelSweep()
 		page, err = s.ageGCMaintenancePage(workCtx, laneCursor.ScanAfterTaskID)
 	}
 	if err == nil && (mutationLost() || !s.mutationAllowed()) {
@@ -534,6 +540,30 @@ func (s *Service) sweepExpiredBrowserSessions(ctx context.Context, now time.Time
 	s.sessionSweptAt = now
 	if deleted > 0 {
 		slog.Info("browser session retention sweep removed expired sessions", "deleted", deleted)
+	}
+}
+
+// recycleFinishedHistory removes terminal journal and audit rows that are
+// older than state_history_retention_seconds. It runs at most hourly from the
+// controller-owning slot, and each call deletes one bounded page per table.
+func (s *Service) recycleFinishedHistory(ctx context.Context, now time.Time) {
+	if !s.historySweptAt.IsZero() && now.Sub(s.historySweptAt) < time.Hour {
+		return
+	}
+	retention := time.Duration(s.Config.StateHistoryRetentionSeconds) * time.Second
+	if retention <= 0 {
+		return
+	}
+	recycled, err := s.Store.RecycleFinishedHistory(ctx, now, retention, 0)
+	if err != nil {
+		slog.Warn("state history retention sweep failed", "error", err)
+		return
+	}
+	s.historySweptAt = now
+	if recycled.Total() > 0 {
+		slog.Info("state history retention sweep removed finished rows",
+			"operations", recycled.Operations, "audit", recycled.Audit,
+			"management_operations", recycled.ManagementOperations, "management_audit", recycled.ManagementAudit)
 	}
 }
 

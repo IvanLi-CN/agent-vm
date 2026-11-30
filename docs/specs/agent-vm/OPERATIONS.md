@@ -73,9 +73,27 @@ Backup 必须记录不早于最后可信提交的 coverage boundary；
 清理后仍无空间时，拒绝需要新恢复点的部署操作或状态迁移，保留受保护材料和当前槽的服务。
 
 该上限还要求状态数据库自身有界。
-`operations`、`audit`、`management_operations` 和 `management_audit` 中已完成且不再被恢复流程引用的历史记录，默认保留三十天后回收；
-pending/unknown operation、活动 operation、当前租约、generation、Token 撤销和恢复所需审计不得回收。
+`operations`、`audit`、`management_operations` 和 `management_audit` 中已完成且不再被恢复流程引用的历史记录，按 `state_history_retention_seconds`（默认三十天）回收；
+回收由持有 controller 租约的槽位在 age-GC 维护车道内每小时最多执行一次，每次对每张表只删除一页，游标随后续运行推进，因此不会长时间持有写事务。
 需要长期保留的审计必须先归档到状态库之外，不能通过放大备份预算解决。
+
+是否可回收按记录语义判定，不只看年龄：
+
+- `operations` 中 `success` 以及不携带 `operation_outcome_unknown` 的 `error` 属于终态，可回收；`pending` 永不回收。
+- 携带 `operation_outcome_unknown` 的 `operations` 记录在获得 `admin-reconcile-history` 的 `_historical_reconciled` 标记之前不可回收，因为启动准入、SQLite 迁移闸门和 deployd 静止检查都以它作为未决输入；标记之后按普通终态处理。
+- `operations` 中仍被同一 session 的更早 `pending` 记录当作后继承见证的 `success` 记录不可回收；删除见证会让该 pending 记录永久无法收敛。
+- `audit` 中指向未决 `operations` 记录（`pending` 或未标记 unknown）的事件不可回收。
+- `management_operations` 中 `succeeded`、`failed`、`outcome_unknown` 属于终态，可回收；`awaiting_upload`、`queued`、`running`、`reconciling` 不可回收。
+  `outcome_unknown` 是终态而不是未决状态：`UpdateManagementOperation` 与 `FinishManagementOperation` 都拒绝再修改它，`PendingManagementOperations` 只查询 `running` 与 `reconciling`，它既不阻塞准入也不阻塞发布 drain。
+  回收后，依赖它的 SQLite→rqlite 迁移闸门不再永久阻塞；这类记录的原生效果证据最多保留一个保留期。
+- `management_audit` 中指向活动 `management_operations` 的事件不可回收。
+- 当前 lease、generation、Token 撤销和恢复所需审计不属于上述四张表的回收范围。
+
+审计摘要是保留窗口内的计数，不是全生命周期累计。
+
+`oidc_transactions`、`management_confirmations` 和 `agent_tokens` 不在本回收范围内。
+前两张表目前只有使用时的过期检查，没有行回收；`agent_tokens` 的撤销记录按上条要求保留。
+因此这三张表仍无界，1 GiB 前提只在上述四张表上成立；需要严格的总容量上限时，先为这三张表定义各自的保留语义，而不是放宽恢复材料预算。
 
 删除迁移源 SQLite snapshot 前，必须已完成迁移事务、通过 rqlite 导入验证且七天保留期已到；
 Deployd 只删除明确匹配 `migration-*.sqlite3` 的普通文件，不执行目录级清理。

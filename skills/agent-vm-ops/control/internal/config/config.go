@@ -124,6 +124,7 @@ type Config struct {
 	MaxLeaseSeconds                    int64            `json:"max_lease_seconds"`
 	CacheSeconds                       int64            `json:"cache_seconds"`
 	SweepSeconds                       int64            `json:"sweep_seconds"`
+	StateHistoryRetentionSeconds       int64            `json:"state_history_retention_seconds"`
 	WorkerTimeoutSeconds               int64            `json:"worker_timeout_seconds"`
 	DrainTimeoutSeconds                int64            `json:"drain_timeout_seconds"`
 	ActivationTimeoutSeconds           int64            `json:"activation_timeout_seconds"`
@@ -154,6 +155,7 @@ func Defaults() Config {
 		DiskLowBytes:                       10 * 1024 * 1024 * 1024,
 		DiskTargetBytes:                    20 * 1024 * 1024 * 1024,
 		SweepSeconds:                       1,
+		StateHistoryRetentionSeconds:       30 * 24 * 60 * 60,
 		WorkerTimeoutSeconds:               300,
 		DrainTimeoutSeconds:                8100,
 		ActivationTimeoutSeconds:           300,
@@ -289,6 +291,9 @@ func (c Config) Validate() error {
 	}
 	if c.SweepSeconds <= 0 || c.WorkerTimeoutSeconds <= 0 || c.DrainTimeoutSeconds <= 0 || c.ActivationTimeoutSeconds <= 0 {
 		return errors.New("config_invalid: scheduler and timeout values must be positive")
+	}
+	if c.StateHistoryRetentionSeconds <= 0 {
+		return errors.New("config_invalid: state_history_retention_seconds must be positive")
 	}
 	if c.PortStart < 1024 || c.PortStart > 65535 {
 		return errors.New("config_invalid: port_start")

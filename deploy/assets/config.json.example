@@ -17,6 +17,7 @@
   "renew_seconds": 1800,
   "max_lease_seconds": 21600,
   "cache_seconds": 86400,
+  "state_history_retention_seconds": 2592000,
   "create_cost_bytes": 4294967296,
   "resume_cost_bytes": 1073741824,
   "resize_cost_bytes": 1073741824,

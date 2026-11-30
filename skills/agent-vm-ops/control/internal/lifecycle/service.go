@@ -107,6 +107,7 @@ type Service struct {
 	resident          bool
 	ready             bool
 	sessionSweptAt    time.Time
+	historySweptAt    time.Time
 	wake              func()
 	mutationGate      func() bool
 	mutationChanges   func() <-chan struct{}
