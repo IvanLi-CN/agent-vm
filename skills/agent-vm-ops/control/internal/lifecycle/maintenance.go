@@ -543,9 +543,15 @@ func (s *Service) sweepExpiredBrowserSessions(ctx context.Context, now time.Time
 	}
 }
 
+// historyRecyclePages bounds how many bounded pages one hourly sweep may walk.
+// Each page is its own transaction, so the write transaction stays small while
+// an existing backlog still drains in days instead of months.
+const historyRecyclePages = 8
+
 // recycleFinishedHistory removes terminal journal and audit rows that are
 // older than state_history_retention_seconds. It runs at most hourly from the
-// controller-owning slot, and each call deletes one bounded page per table.
+// controller-owning slot and deletes whole pages until the backlog is gone,
+// the page budget is spent, or the maintenance deadline fires.
 func (s *Service) recycleFinishedHistory(ctx context.Context, now time.Time) {
 	if !s.historySweptAt.IsZero() && now.Sub(s.historySweptAt) < time.Hour {
 		return
@@ -554,16 +560,36 @@ func (s *Service) recycleFinishedHistory(ctx context.Context, now time.Time) {
 	if retention <= 0 {
 		return
 	}
-	recycled, err := s.Store.RecycleFinishedHistory(ctx, now, retention, 0)
-	if err != nil {
-		slog.Warn("state history retention sweep failed", "error", err)
-		return
+	total := state.HistoryRecycled{}
+	completed := false
+	for page := 0; page < historyRecyclePages; page++ {
+		recycled, err := s.Store.RecycleFinishedHistory(ctx, now, retention, 0)
+		if err != nil {
+			slog.Warn("state history retention sweep failed", "error", err, "pages", page)
+			return
+		}
+		total.Operations += recycled.Operations
+		total.Audit += recycled.Audit
+		total.ManagementOperations += recycled.ManagementOperations
+		total.ManagementAudit += recycled.ManagementAudit
+		if !recycled.More {
+			completed = true
+			break
+		}
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	s.historySweptAt = now
-	if recycled.Total() > 0 {
+	// A page budget exhausted before the backlog drained must retry on the next
+	// tick, not an hour later.
+	if completed {
+		s.historySweptAt = now
+	}
+	if total.Total() > 0 {
 		slog.Info("state history retention sweep removed finished rows",
-			"operations", recycled.Operations, "audit", recycled.Audit,
-			"management_operations", recycled.ManagementOperations, "management_audit", recycled.ManagementAudit)
+			"operations", total.Operations, "audit", total.Audit,
+			"management_operations", total.ManagementOperations, "management_audit", total.ManagementAudit,
+			"complete", completed)
 	}
 }
 

@@ -37,12 +37,15 @@ type historyRecycleCursor struct {
 }
 
 // HistoryRecycled reports how many finished history rows a recycling call
-// removed from each table.
+// removed from each table. More reports that at least one table still has rows
+// past the page boundary, so a caller with spare budget can keep draining
+// without waiting for the next scheduled pass.
 type HistoryRecycled struct {
 	Operations           int64 `json:"operations"`
 	Audit                int64 `json:"audit"`
 	ManagementOperations int64 `json:"management_operations"`
 	ManagementAudit      int64 `json:"management_audit"`
+	More                 bool  `json:"more"`
 }
 
 func (r HistoryRecycled) Total() int64 {
@@ -83,14 +86,20 @@ func (s *Store) RecycleFinishedHistory(ctx context.Context, now time.Time, reten
 			return err
 		}
 		next := cursor
-		if err := recycleOperationHistory(ctx, tx, cutoff, limit, &next, &result); err != nil {
+		if more, err := recycleOperationHistory(ctx, tx, cutoff, limit, &next, &result); err != nil {
 			return err
+		} else {
+			result.More = result.More || more
 		}
-		if err := recycleAuditHistory(ctx, tx, cutoff, limit, &next, &result); err != nil {
+		if more, err := recycleAuditHistory(ctx, tx, cutoff, limit, &next, &result); err != nil {
 			return err
+		} else {
+			result.More = result.More || more
 		}
-		if err := recycleManagementHistory(ctx, tx, cutoff, limit, &next, &result); err != nil {
+		if more, err := recycleManagementHistory(ctx, tx, cutoff, limit, &next, &result); err != nil {
 			return err
+		} else {
+			result.More = result.More || more
 		}
 		if next == cursor {
 			return nil
@@ -155,14 +164,14 @@ func (row operationHistoryRow) finished() bool {
 	}
 }
 
-func recycleOperationHistory(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) error {
+func recycleOperationHistory(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) (bool, error) {
 	rows, err := tx.conn.QueryContext(ctx, `SELECT rowid, COALESCE(session_id, ''), created_at,
 COALESCE(json_extract(response_json, '$.outcome'), ''),
 COALESCE(json_extract(response_json, '$.error.code'), ''),
 json_extract(response_json, '$._historical_reconciled') IS NOT NULL
 FROM operations WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.Operations, limit+1)
 	if err != nil {
-		return err
+		return false, err
 	}
 	candidates := make([]operationHistoryRow, 0, limit+1)
 	for rows.Next() {
@@ -170,7 +179,7 @@ FROM operations WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.Operations, limi
 		var created string
 		if err := rows.Scan(&row.rowID, &row.sessionID, &created, &row.outcome, &row.code, &row.reconciled); err != nil {
 			_ = rows.Close()
-			return err
+			return false, err
 		}
 		if parsed, parseErr := time.Parse(time.RFC3339Nano, created); parseErr == nil {
 			row.createdAt = parsed.UTC()
@@ -179,10 +188,10 @@ FROM operations WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.Operations, limi
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return err
+		return false, err
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 	more := len(candidates) > limit
 	if more {
@@ -193,7 +202,7 @@ FROM operations WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.Operations, limi
 	// earliest pending rowid per session bounds what may be recycled.
 	pendingFloor, err := pendingSessionFloor(ctx, tx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, row := range candidates {
 		if !row.finished() || row.createdAt.IsZero() || !row.createdAt.Before(cutoff) {
@@ -203,7 +212,7 @@ FROM operations WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.Operations, limi
 			continue
 		}
 		if _, err := tx.exec("DELETE FROM operations WHERE rowid = ?", row.rowID); err != nil {
-			return err
+			return false, err
 		}
 		result.Operations++
 	}
@@ -211,7 +220,7 @@ FROM operations WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.Operations, limi
 	if more {
 		cursor.Operations = candidates[len(candidates)-1].rowID
 	}
-	return nil
+	return more, nil
 }
 
 func pendingSessionFloor(ctx context.Context, tx *Tx) (map[string]int64, error) {
@@ -233,13 +242,13 @@ WHERE session_id IS NOT NULL AND json_extract(response_json, '$.outcome') = 'pen
 	return floors, rows.Err()
 }
 
-func recycleAuditHistory(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) error {
+func recycleAuditHistory(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) (bool, error) {
 	rows, err := tx.conn.QueryContext(ctx, `SELECT id,
 COALESCE(json_extract(detail_json, '$.operation_id'), json_extract(detail_json, '$.detail.operation_id'), ''),
 created_at
 FROM audit WHERE id > ? ORDER BY id LIMIT ?`, cursor.Audit, limit+1)
 	if err != nil {
-		return err
+		return false, err
 	}
 	type auditRow struct {
 		id        int64
@@ -252,7 +261,7 @@ FROM audit WHERE id > ? ORDER BY id LIMIT ?`, cursor.Audit, limit+1)
 		var created string
 		if err := rows.Scan(&row.id, &row.operation, &created); err != nil {
 			_ = rows.Close()
-			return err
+			return false, err
 		}
 		if parsed, parseErr := time.Parse(time.RFC3339Nano, created); parseErr == nil {
 			row.createdAt = parsed.UTC()
@@ -261,10 +270,10 @@ FROM audit WHERE id > ? ORDER BY id LIMIT ?`, cursor.Audit, limit+1)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return err
+		return false, err
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 	more := len(candidates) > limit
 	if more {
@@ -272,7 +281,7 @@ FROM audit WHERE id > ? ORDER BY id LIMIT ?`, cursor.Audit, limit+1)
 	}
 	protected, err := unfinishedOperationIDs(ctx, tx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, row := range candidates {
 		if row.createdAt.IsZero() || !row.createdAt.Before(cutoff) {
@@ -282,7 +291,7 @@ FROM audit WHERE id > ? ORDER BY id LIMIT ?`, cursor.Audit, limit+1)
 			continue
 		}
 		if _, err := tx.exec("DELETE FROM audit WHERE id = ?", row.id); err != nil {
-			return err
+			return false, err
 		}
 		result.Audit++
 	}
@@ -290,7 +299,7 @@ FROM audit WHERE id > ? ORDER BY id LIMIT ?`, cursor.Audit, limit+1)
 	if more {
 		cursor.Audit = candidates[len(candidates)-1].id
 	}
-	return nil
+	return more, nil
 }
 
 // unfinishedOperationIDs lists the journal rows that recovery still reads: a
@@ -316,27 +325,32 @@ WHERE json_extract(response_json, '$.outcome') = 'pending'
 	return values, rows.Err()
 }
 
-func recycleManagementHistory(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) error {
+func recycleManagementHistory(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) (bool, error) {
 	var table string
 	err := tx.conn.QueryRowContext(ctx, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'management_operations'").Scan(&table)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A legacy state database opens before the management schema exists.
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	if err := recycleManagementOperations(ctx, tx, cutoff, limit, cursor, result); err != nil {
-		return err
+	operationsMore, err := recycleManagementOperations(ctx, tx, cutoff, limit, cursor, result)
+	if err != nil {
+		return false, err
 	}
-	return recycleManagementAudit(ctx, tx, cutoff, limit, cursor, result)
+	auditMore, err := recycleManagementAudit(ctx, tx, cutoff, limit, cursor, result)
+	if err != nil {
+		return false, err
+	}
+	return operationsMore || auditMore, nil
 }
 
-func recycleManagementOperations(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) error {
+func recycleManagementOperations(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) (bool, error) {
 	rows, err := tx.conn.QueryContext(ctx, `SELECT rowid, operation_id, status, updated_at FROM management_operations
 WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementOperations, limit+1)
 	if err != nil {
-		return err
+		return false, err
 	}
 	type managementRow struct {
 		rowID     int64
@@ -350,7 +364,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementOperations, limit+1)
 		var updated string
 		if err := rows.Scan(&row.rowID, &row.operation, &row.status, &updated); err != nil {
 			_ = rows.Close()
-			return err
+			return false, err
 		}
 		if parsed, parseErr := time.Parse(time.RFC3339Nano, updated); parseErr == nil {
 			row.updatedAt = parsed.UTC()
@@ -359,10 +373,10 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementOperations, limit+1)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return err
+		return false, err
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 	more := len(candidates) > limit
 	if more {
@@ -373,7 +387,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementOperations, limit+1)
 			continue
 		}
 		if _, err := tx.exec("DELETE FROM management_operations WHERE operation_id = ?", row.operation); err != nil {
-			return err
+			return false, err
 		}
 		result.ManagementOperations++
 	}
@@ -381,7 +395,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementOperations, limit+1)
 	if more {
 		cursor.ManagementOperations = candidates[len(candidates)-1].rowID
 	}
-	return nil
+	return more, nil
 }
 
 // managementTerminal reports whether a management status can no longer change.
@@ -396,11 +410,11 @@ func managementTerminal(status string) bool {
 	}
 }
 
-func recycleManagementAudit(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) error {
+func recycleManagementAudit(ctx context.Context, tx *Tx, cutoff time.Time, limit int, cursor *historyRecycleCursor, result *HistoryRecycled) (bool, error) {
 	rows, err := tx.conn.QueryContext(ctx, `SELECT rowid, event_id, action, COALESCE(operation_id, ''), occurred_at FROM management_audit
 WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 	if err != nil {
-		return err
+		return false, err
 	}
 	type auditRow struct {
 		rowID      int64
@@ -415,7 +429,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 		var occurred string
 		if err := rows.Scan(&row.rowID, &row.eventID, &row.action, &row.operation, &occurred); err != nil {
 			_ = rows.Close()
-			return err
+			return false, err
 		}
 		if parsed, parseErr := time.Parse(time.RFC3339Nano, occurred); parseErr == nil {
 			row.occurredAt = parsed.UTC()
@@ -424,10 +438,10 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return err
+		return false, err
 	}
 	if err := rows.Close(); err != nil {
-		return err
+		return false, err
 	}
 	more := len(candidates) > limit
 	if more {
@@ -435,7 +449,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 	}
 	live, err := liveManagementOperationIDs(ctx, tx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, row := range candidates {
 		if row.occurredAt.IsZero() || !row.occurredAt.Before(cutoff) {
@@ -450,7 +464,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 			continue
 		}
 		if _, err := tx.exec("DELETE FROM management_audit WHERE event_id = ?", row.eventID); err != nil {
-			return err
+			return false, err
 		}
 		result.ManagementAudit++
 	}
@@ -458,7 +472,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 	if more {
 		cursor.ManagementAudit = candidates[len(candidates)-1].rowID
 	}
-	return nil
+	return more, nil
 }
 
 func liveManagementOperationIDs(ctx context.Context, tx *Tx) (map[string]bool, error) {

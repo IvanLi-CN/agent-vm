@@ -2269,3 +2269,55 @@ func TestRemoteCompatibleExtensionsAcrossEpochRefresh(t *testing.T) {
 		t.Fatal("foreign key violation accepted")
 	}
 }
+
+// TestRemoteRecycleFinishedHistoryReachesAuthority proves the retention sweep
+// against a real rqlite authority, not just the local mirror: a second store
+// with a freshly rebuilt mirror sees the same rows gone.
+func TestRemoteRecycleFinishedHistoryReachesAuthority(t *testing.T) {
+	rqliteURL := requireSessionOwnedRQLite(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	runID := randomHex(6)
+	old := time.Now().UTC().Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+
+	first, err := OpenForTest(rqliteURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if err := first.EnsureManagementSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	seedOperation(t, first, "remote-history-"+runID, "remote-history-session-"+runID, old, map[string]any{"outcome": "success"})
+	seedOperation(t, first, "remote-pending-"+runID, "remote-pending-session-"+runID, old, map[string]any{"outcome": "pending"})
+	seedAudit(t, first, old, map[string]any{"phase": "dispatch", "run": runID})
+	seedManagementOperation(t, first, "remote-management-"+runID, "succeeded", old)
+	seedManagementAudit(t, first, "remote-management-audit-"+runID, "remote-management-"+runID, old)
+
+	recycled, err := first.RecycleFinishedHistory(ctx, time.Now().UTC(), 30*24*time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The authority is shared with the other remote tests in this package, so
+	// only the rows this test seeded are asserted exactly.
+	if recycled.Operations < 1 || recycled.ManagementOperations < 1 || recycled.ManagementAudit < 1 {
+		t.Fatalf("remote recycle = %+v, want at least the seeded finished rows", recycled)
+	}
+
+	// A fresh store rebuilds its mirror from the authority; it must observe the
+	// deletion as committed state rather than a local-only change.
+	second, err := OpenForTest(rqliteURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if operation, err := second.GetOperation(ctx, "remote-history-"+runID); err != nil || operation != nil {
+		t.Fatalf("finished journal row survived in the authority: %#v %v", operation, err)
+	}
+	if operation, err := second.GetOperation(ctx, "remote-pending-"+runID); err != nil || operation == nil {
+		t.Fatalf("pending journal row was recycled in the authority: %#v %v", operation, err)
+	}
+	if operation, err := second.GetManagementOperation(ctx, "remote-management-"+runID); err != nil || operation != nil {
+		t.Fatalf("terminal management operation survived in the authority: %#v %v", operation, err)
+	}
+}

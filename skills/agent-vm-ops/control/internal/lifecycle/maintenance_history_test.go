@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -110,5 +111,38 @@ func TestAgeGCMaintenanceKeepsUnreconciledUnknownHistory(t *testing.T) {
 	control, _ := operation.Response["error"].(map[string]any)
 	if code, _ := control["code"].(string); code != "operation_outcome_unknown" {
 		t.Fatalf("unknown journal row lost its recovery evidence: %#v", operation.Response)
+	}
+}
+
+func TestAgeGCMaintenanceDrainsBacklogLargerThanOnePage(t *testing.T) {
+	f := newScopedFixture(t)
+	ctx := context.Background()
+	session := "backlog-session"
+	generation := int64(5)
+	const backlog = 1000
+	old := nowString(f.now.Add(-60 * 24 * time.Hour))
+	for index := range backlog {
+		id := fmt.Sprintf("backlog-%04d", index)
+		if err := f.store.RecordOperation(ctx, id, "release", &session, &generation, map[string]any{"outcome": "success"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backdateHistory(t, f.store.Path(), "UPDATE operations SET created_at = ? WHERE operation_id LIKE 'backlog-%'", old)
+
+	if err := f.service.RunMaintenance(ctx, maintenanceAgeGCLane); err != nil {
+		t.Fatal(err)
+	}
+	remaining := 0
+	for index := range backlog {
+		operation, err := f.store.GetOperation(ctx, fmt.Sprintf("backlog-%04d", index))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if operation != nil {
+			remaining++
+		}
+	}
+	if remaining != 0 {
+		t.Fatalf("%d of %d backlog rows survived one sweep", remaining, backlog)
 	}
 }
