@@ -661,3 +661,28 @@ func scanVerificationBody(t *testing.T, body string) (VerificationScan, error) {
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return NewIncusClient(NewRunner(), "agents").ScanVerificationInstances(context.Background())
 }
+
+func TestIsInstanceGoneAcceptsIncusDeleteDiagnosticsOnly(t *testing.T) {
+	exitErr := exec.Command("false").Run()
+	name := "agent-vm-image-check-abcdef123456"
+	diagnostic := `Error: Failed checking instance exists "local:` + name + `": Failed to fetch instance "` + name + `" in project "agents": Instance not found`
+	deleteErr := &CommandError{Result: Result{Code: 1, Stderr: []byte(diagnostic)}, Cause: exitErr}
+	if !IsInstanceGone(deleteErr, name) {
+		t.Fatal("incus delete of a missing instance was not recognized")
+	}
+	if IsInstanceGone(deleteErr, "agent-vm-image-check-other") {
+		t.Fatal("a diagnostic for another instance was accepted")
+	}
+	if IsNotFound(deleteErr, name, "agents") {
+		t.Fatal("strict destroy finalization must not accept the wrapped delete diagnostic")
+	}
+	for _, unrelated := range []string{"project not found", "server returned 404", "transport error: route does not exist", "instance not found"} {
+		if IsInstanceGone(&CommandError{Result: Result{Code: 1, Stderr: []byte(unrelated)}, Cause: exitErr}, name) {
+			t.Fatalf("unrelated diagnostic was accepted: %q", unrelated)
+		}
+	}
+	truncated := &CommandError{Result: Result{Code: 1, Stderr: []byte(diagnostic), StderrTruncated: true}, Cause: exitErr}
+	if IsInstanceGone(truncated, name) {
+		t.Fatal("truncated output was trusted")
+	}
+}

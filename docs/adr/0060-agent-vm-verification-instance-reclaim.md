@@ -20,7 +20,7 @@
 
 清扫挂在 age-GC lane，每轮至多删除 8 个，使用 lane 预算的四分之一，最多每小时一次。守卫顺序为：跨进程 `management-resource:image-storage` 锁 try-lock 成功，然后才读取清单。该锁是"没有验收在飞"的可验证证据——管理侧在整个导入（含镜像验收）期间持有它，双槽位共享同一锁目录；持锁失败时本轮放弃且不消耗小时配额，控制器崩溃时 flock 随进程释放，正是需要清扫的场景。
 
-删除沿用既有 `Guest.Delete`；`IsNotFound` 视为成功，覆盖"ephemeral 已被 Incus 回收"的竞态。失败只记录并继续下一个候选，下一轮重试。清扫不使用 mutation worker 身份、不写持久状态、不推进 maintenance cursor，因此不进入 admission 闸门；`VerifyImage` 原有的 `UncertainError` 上报保持不变，清扫只是兜底而非替代。
+删除沿用既有 `Guest.Delete`；"实例已不存在"的诊断视为成功，覆盖"ephemeral 已被 Incus 回收"的竞态。该判断使用独立的 `IsInstanceGone`，不复用 `IsNotFound`：后者为持久 destroy 收尾要求整行精确匹配，而 `incus delete` 会把同一个 not-found 包在 `Failed checking instance exists "local:<name>"` 前缀里，用严格谓词会把它误判为失败。`IsInstanceGone` 仍要求诊断中出现确切实例名与 `Instance not found`，且永不信任被截断的输出。失败只记录并继续下一个候选，下一轮重试。清扫不使用 mutation worker 身份、不写持久状态、不推进 maintenance cursor，因此不进入 admission 闸门；`VerifyImage` 原有的 `UncertainError` 上报保持不变，清扫只是兜底而非替代。
 
 ## 取舍
 
@@ -36,4 +36,4 @@
 
 ## 验证
 
-`native` 覆盖：`InitVerification` 的 argv 必须包含 `--ephemeral` 与标记键，非 fingerprint 镜像在调用 Incus 之前被拒绝；清单解析区分已归属与未归属，名字前缀单独出现、标记单独出现、标记值非法、缺 `created_at` 均不得成为删除候选，其中缺 `created_at` 必须降级为未归属而非整轮失败；结构损坏的清单整轮报错；清单查询必须带配置的 project 与 `recursion=2`。`lifecycle` 覆盖：只删除达到最小年龄的候选；镜像存储锁被占用时零删除且不消耗小时配额；未归属实例零删除；删除返回 not-found 计为成功，并以回收计数区分“已回收”与“删除失败”；单轮上限截断；清单读取失败不计入节流。节流状态是进程内的，重启后从零值开始，下一次 age-GC tick 会立即清扫并重新开始一小时窗口。隔离 Incus 验收在既有镜像验收流程前后对比清单，断言本次验收没有改变实例清单且夹具实例仍可归属。
+`native` 覆盖：`InitVerification` 的 argv 必须包含 `--ephemeral` 与标记键，非 fingerprint 镜像在调用 Incus 之前被拒绝；清单解析区分已归属与未归属，名字前缀单独出现、标记单独出现、标记值非法、缺 `created_at` 均不得成为删除候选，其中缺 `created_at` 必须降级为未归属而非整轮失败；结构损坏的清单整轮报错；清单查询必须带配置的 project 与 `recursion=2`。`lifecycle` 覆盖：只删除达到最小年龄的候选；镜像存储锁被占用时零删除且不消耗小时配额；未归属实例零删除；删除返回 not-found 计为成功，并以回收计数区分“已回收”与“删除失败”；单轮上限截断；清单读取失败不计入节流。节流状态是进程内的，重启后从零值开始，下一次 age-GC tick 会立即清扫并重新开始一小时窗口。隔离 Incus 验收在既有镜像验收流程前后对比清单，断言本次验收没有改变实例清单且夹具实例仍可归属；另有一项隔离验收故意不清理验收实例，断言它仍可归属、一次清扫恰好回收它、随后清单为空。以上证据在授权环境的嵌套 Incus 上实际运行通过。

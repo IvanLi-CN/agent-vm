@@ -41,7 +41,7 @@ func TestIncusImageVerificationIntegration(t *testing.T) {
 			t.Cleanup(func() {
 				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cleanupCancel()
-				if err := client.Delete(cleanupCtx, name); err != nil && !IsNotFound(err, name, project) {
+				if err := client.Delete(cleanupCtx, name); err != nil && !IsInstanceGone(err, name) {
 					t.Errorf("verification cleanup: %v", err)
 				}
 			})

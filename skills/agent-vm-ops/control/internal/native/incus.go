@@ -141,6 +141,33 @@ func IsNotFound(err error, instance, project string) bool {
 	return false
 }
 
+// IsInstanceGone reports that a command failed only because the named instance
+// no longer exists. It is deliberately separate from IsNotFound: durable
+// destroy finalization requires the exact fetch diagnostic, while idempotent
+// cleanup of a disposable instance has to accept the same condition as Incus
+// reports it from other subcommands. Deleting a missing instance yields
+// `Failed checking instance exists "local:<name>": Failed to fetch instance
+// "<name>" in project "<p>": Instance not found`, so matching the whole line
+// would miss it. The instance name is still required to appear in the missing
+// diagnostic, and truncated output is never trusted.
+func IsInstanceGone(err error, instance string) bool {
+	var commandErr *CommandError
+	var exitErr *exec.ExitError
+	if !errors.As(err, &commandErr) || !errors.As(commandErr.Cause, &exitErr) || commandErr.Result.Code <= 0 || commandErr.Result.StdoutTruncated || commandErr.Result.StderrTruncated {
+		return false
+	}
+	if instance == "" {
+		return false
+	}
+	needle := fmt.Sprintf("failed to fetch instance %q", strings.ToLower(instance))
+	for _, line := range strings.Split(strings.ToLower(string(commandErr.Result.Stderr)), "\n") {
+		if strings.Contains(line, needle) && strings.Contains(line, "instance not found") {
+			return true
+		}
+	}
+	return false
+}
+
 // IsImageNotFound is the image-specific counterpart used by idempotent
 // catalog deletion. A generic project, remote, endpoint or HTTP 404 remains
 // an uncertain native result.

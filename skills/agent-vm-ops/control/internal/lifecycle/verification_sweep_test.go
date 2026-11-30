@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -110,7 +111,7 @@ func TestVerificationSweepTreatsADeletedInstanceAsReclaimed(t *testing.T) {
 			verificationCandidate("agent-vm-image-check-blocked", 3*time.Hour, now),
 		}},
 		deleteErr: map[string]error{
-			"agent-vm-image-check-gone":    missingInstanceError("agent-vm-image-check-gone"),
+			"agent-vm-image-check-gone":    missingDeleteError("agent-vm-image-check-gone"),
 			"agent-vm-image-check-blocked": errors.New("incus daemon unavailable"),
 		},
 	}
@@ -182,5 +183,16 @@ func TestVerificationSweepRequiresAnInventoryCapability(t *testing.T) {
 	}
 	if guest.deleteCalls != 0 || !service.verificationSweptAt.IsZero() {
 		t.Fatalf("a guest without an inventory capability still swept: calls=%d sweptAt=%v", guest.deleteCalls, service.verificationSweptAt)
+	}
+}
+
+// missingDeleteError reproduces the diagnostic `incus delete` emits for an
+// instance that is already gone, which is what the sweep tolerates after Incus
+// reclaimed an ephemeral instance by itself.
+func missingDeleteError(instance string) error {
+	err := exec.Command("false").Run()
+	return &native.CommandError{
+		Result: native.Result{Code: 1, Stderr: []byte(fmt.Sprintf("Error: Failed checking instance exists \"local:%s\": Failed to fetch instance %q in project %q: Instance not found", instance, instance, "agents"))},
+		Cause:  err,
 	}
 }

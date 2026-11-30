@@ -67,7 +67,7 @@ func (s *Service) sweepVerificationInstances(ctx context.Context, now time.Time)
 		if instance.CreatedAt.IsZero() || now.Sub(instance.CreatedAt) < verificationSweepMinAge {
 			continue
 		}
-		if err := s.Guest.Delete(ctx, instance.Name); err != nil && !native.IsNotFound(err, instance.Name, s.Config.Project) {
+		if err := s.Guest.Delete(ctx, instance.Name); err != nil && !native.IsInstanceGone(err, instance.Name) {
 			slog.Warn("verification instance sweep could not delete a leftover instance", "instance", instance.Name, "error", err)
 			continue
 		}

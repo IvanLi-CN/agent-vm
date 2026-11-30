@@ -96,7 +96,7 @@ func (c *IncusClient) VerifyImage(ctx context.Context, fingerprint string, requi
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		err := c.Delete(cleanupCtx, name)
-		if err != nil && IsNotFound(err, name, c.Project) {
+		if err != nil && (IsNotFound(err, name, c.Project) || IsInstanceGone(err, name)) {
 			return nil
 		}
 		return err
