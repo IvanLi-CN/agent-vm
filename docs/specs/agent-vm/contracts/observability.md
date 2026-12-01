@@ -12,6 +12,16 @@
 | 原生准入 | 原生控制服务的准入指标 | CPU、内存、磁盘和容器数量的已分配值、预留值、余量及上限。 |
 | 控制服务状态 | 控制服务健康、任务状态和操作指标 | 就绪、排空、回收、失败和待清理状态。 |
 
+## 管理台 per-VM 观测
+
+管理台详情页的 per-VM 运行时观测是独立的点观测面，不进入 Deployd `/metrics`、Prometheus 或 Grafana 指标族，也不替代容量与清单观测。
+
+`GET /api/v1/vms/{task_id}/observation` 由 `observe_admin` 保护，只在详情“性能指标”标签打开时读取。查询前必须验证 task、session、generation、instance 和 project 归属，每个原生读取使用 2 秒上限；VM 列表接口不得逐任务查询原生状态。
+
+观测返回 CPU 使用率、内存使用/峰值、根磁盘使用、网络累计收发和进程数。缺失值保持 `null` 和 `unverified`，不得转换为零；观测是点观测，`stale_after_seconds` 为 30。服务端不提供历史或趋势；前端只保留最后一次成功观测，并在超过新鲜度后标记为已过期。
+
+CPU 使用率基于两次 `cpu.usage` 采样，由进程内样本缓存计算。缓存不持久化、不参与准入或 epoch；generation 变化或超过 60 秒后重新采样，首次采样保持 `unverified`。
+
 <a id="deployment-control-observation"></a>
 ## 部署控制观测
 

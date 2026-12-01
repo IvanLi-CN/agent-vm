@@ -131,6 +131,40 @@ export interface ManagedVM {
   allowed_actions: Array<"restart" | "resize" | "release" | "destroy" | "pin" | "unpin" | "port_add" | "port_remove">;
 }
 
+export type VMObservationState = "available" | "missing" | "failed" | "unverified";
+
+export interface VMObservedNumber {
+  state: ObservationState;
+  value: number | null;
+  observed_at: string | null;
+}
+
+export interface VMObservedBytes {
+  state: ObservationState;
+  value_bytes: string | null;
+  observed_at: string | null;
+}
+
+export interface VMObservation {
+  task_id: string;
+  generation: string;
+  observation_state: VMObservationState;
+  observed_at: string | null;
+  stale_after_seconds: number;
+  native_state: ManagedVM["native_state"];
+  guest_available: boolean | null;
+  safe_code: string | null;
+  metrics: {
+    cpu_usage_percent: VMObservedNumber;
+    memory_used_bytes: VMObservedBytes;
+    memory_peak_bytes: VMObservedBytes;
+    disk_used_bytes: VMObservedBytes;
+    network_received_bytes: VMObservedBytes;
+    network_sent_bytes: VMObservedBytes;
+    process_count: VMObservedNumber;
+  };
+}
+
 export interface ImageReferenceCounts {
   default: number;
   active: number;

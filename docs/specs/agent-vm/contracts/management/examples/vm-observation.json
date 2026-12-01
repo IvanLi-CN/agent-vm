@@ -1,0 +1,47 @@
+{
+  "task_id": "task_example_01",
+  "generation": "42",
+  "observation_state": "available",
+  "observed_at": "2026-01-15T10:20:30Z",
+  "stale_after_seconds": 30,
+  "native_state": "running",
+  "guest_available": true,
+  "safe_code": null,
+  "metrics": {
+    "cpu_usage_percent": {
+      "state": "available",
+      "value": 37.5,
+      "observed_at": "2026-01-15T10:20:30Z"
+    },
+    "memory_used_bytes": {
+      "state": "available",
+      "value_bytes": "3607772528",
+      "observed_at": "2026-01-15T10:20:30Z"
+    },
+    "memory_peak_bytes": {
+      "state": "available",
+      "value_bytes": "4724464025",
+      "observed_at": "2026-01-15T10:20:30Z"
+    },
+    "disk_used_bytes": {
+      "state": "available",
+      "value_bytes": "18253611008",
+      "observed_at": "2026-01-15T10:20:30Z"
+    },
+    "network_received_bytes": {
+      "state": "available",
+      "value_bytes": "1288490188",
+      "observed_at": "2026-01-15T10:20:30Z"
+    },
+    "network_sent_bytes": {
+      "state": "available",
+      "value_bytes": "314572800",
+      "observed_at": "2026-01-15T10:20:30Z"
+    },
+    "process_count": {
+      "state": "available",
+      "value": 42,
+      "observed_at": "2026-01-15T10:20:30Z"
+    }
+  }
+}

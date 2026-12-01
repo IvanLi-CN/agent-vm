@@ -187,6 +187,7 @@ type TaskPageFilter struct {
 	ImageFingerprint string
 	Query            string
 	LeaseState       string
+	Hold             string
 	LeaseNow         string
 	AfterTaskID      string
 	Limit            int
@@ -863,6 +864,14 @@ func (s *Store) ListTasksPage(ctx context.Context, filter TaskPageFilter) ([]Tas
 			conditions = append(conditions, "lease_expires_at IS NOT NULL AND (length(lease_expires_at) < 20 OR lease_expires_at NOT LIKE '____-__-__T%') AND NOT EXISTS (SELECT 1 FROM task_holds h WHERE h.task_id = tasks.task_id)")
 		case "pinned":
 			conditions = append(conditions, "EXISTS (SELECT 1 FROM task_holds h WHERE h.task_id = tasks.task_id)")
+		}
+	}
+	if filter.Hold != "" {
+		switch filter.Hold {
+		case "held":
+			conditions = append(conditions, "EXISTS (SELECT 1 FROM task_holds h WHERE h.task_id = tasks.task_id)")
+		case "unheld":
+			conditions = append(conditions, "NOT EXISTS (SELECT 1 FROM task_holds h WHERE h.task_id = tasks.task_id)")
 		}
 	}
 	if filter.AfterTaskID != "" {

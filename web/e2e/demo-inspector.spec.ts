@@ -154,6 +154,7 @@ test("keeps the demo isolated while a scenario and simulated action change", asy
   await page.getByRole("button", { name: "VMs" }).click();
   await expect(page).toHaveURL(/\/vms\?demo=capacity/);
   await expect(page.getByTestId("vms-page")).toBeVisible();
+  await page.getByRole("tab", { name: "Actions" }).click();
   await page.getByRole("button", { name: "Release lease" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("textbox", { name: "Reason" }).fill("Exercise the safe simulated mutation path");
@@ -210,6 +211,7 @@ test("covers route pages, denied reads, keyboard controls and clipboard failure"
   await expect(page.getByTestId("overview-page")).toBeVisible();
   await page.getByRole("button", { name: "VMs" }).click();
   await expect(page.getByTestId("vms-page")).toBeVisible();
+  await page.getByRole("tab", { name: "Actions" }).click();
   await page.getByRole("button", { name: "Release lease" }).click();
   await expect(page.getByText("The simulated identity is not allowed to perform this action.")).toBeVisible();
 
