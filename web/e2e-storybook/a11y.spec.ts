@@ -19,3 +19,11 @@ test("open position menu has no accessibility violations", async ({ page }) => {
   const results = await page.evaluate(async () => window.axe.run(document.querySelector('[role="menu"]')!));
   expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
 });
+
+test("theme toggle story has no accessibility violations", async ({ page }) => {
+  await page.goto("/iframe.html?id=agent-vm-theme-toggle--switching&viewMode=story");
+  await page.locator(".theme-toggle").waitFor();
+  await page.addScriptTag({ content: axeSource });
+  const results = await page.evaluate(async () => window.axe.run(document.querySelector(".theme-toggle") ?? document));
+  expect(results.violations, JSON.stringify(results.violations, null, 2)).toEqual([]);
+});

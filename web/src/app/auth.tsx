@@ -12,6 +12,7 @@ import {
 } from "./api";
 import type { ManagementSession } from "./types";
 import { Button, Panel } from "../components/ui";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { changeLocale } from "./i18n";
 import { PublicHomePage } from "../pages/PublicHomePage";
 
@@ -146,6 +147,7 @@ function AuthErrorLayout({ titleKey, descriptionKey, loginLabelKey, loginHref, r
         <div className="auth-page-header-actions">
           {loginHref && loginLabelKey ? <a className="ui-button ui-button-primary auth-login-link" href={loginHref}><LogIn aria-hidden="true" /><span>{t(loginLabelKey)}</span></a> : null}
           {retry ? <Button variant="ghost" onClick={retry}>{t("common.retry")}</Button> : null}
+          <ThemeToggle />
           <div className="auth-page-locale" role="group" aria-label={t("shell.language")}>
             <button type="button" className={locale === "zh-CN" ? "selected" : ""} aria-pressed={locale === "zh-CN"} onClick={() => void changeLocale("zh-CN")}>中</button>
             <button type="button" className={locale === "en" ? "selected" : ""} aria-pressed={locale === "en"} onClick={() => void changeLocale("en")}>EN</button>

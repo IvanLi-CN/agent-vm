@@ -8,11 +8,11 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-[var(--primary)] bg-[var(--primary)] text-white hover:bg-[#333638]",
-        outline: "border-[var(--control)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--raised)]",
+        default: "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]",
+        outline: "border-[var(--button-border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--control)] hover:bg-[var(--raised)]",
         secondary: "border-[var(--border)] bg-[var(--raised)] text-[var(--text)] hover:bg-[var(--active)]",
         ghost: "border-transparent bg-transparent text-[var(--muted)] hover:bg-[var(--raised)] hover:text-[var(--text)]",
-        destructive: "border-[#d9a9aa] bg-[var(--surface)] text-[var(--negative-ink)] hover:bg-[var(--negative-bg)]",
+        destructive: "border-[var(--negative-border)] bg-[var(--surface)] text-[var(--negative-ink)] hover:bg-[var(--negative-bg)]",
         link: "border-transparent bg-transparent p-0 text-[var(--accent)] underline-offset-4 hover:underline",
       },
       size: {

@@ -1,10 +1,11 @@
 import { QueryClient } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import i18n from "./i18n";
 import { App } from "./App";
 import { mockState } from "./mockData";
+import { THEME_STORAGE_KEY } from "./theme";
 
 function renderApp() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -71,6 +72,29 @@ describe("management console workflow", () => {
     expect(screen.getByRole("button", { name: "EN" })).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.lang).toBe("en");
     expect(document.title).toBe("Agent VM · Management desk");
+  });
+
+  it("switches theme without removing the current page", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/");
+    await i18n.changeLanguage("en");
+    renderApp();
+    expect(await screen.findByTestId("overview-page")).toBeInTheDocument();
+    const themeGroup = within(screen.getByRole("group", { name: "Theme" }));
+
+    await user.click(themeGroup.getByRole("button", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.themePreference).toBe("dark");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+
+    await user.click(themeGroup.getByRole("button", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+
+    await user.click(themeGroup.getByRole("button", { name: "System" }));
+    expect(document.documentElement.dataset.themePreference).toBe("system");
+    localStorage.removeItem(THEME_STORAGE_KEY);
   });
 
   it("moves focus into a controlled action and returns it to the trigger", async () => {

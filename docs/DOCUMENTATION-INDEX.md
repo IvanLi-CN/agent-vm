@@ -27,7 +27,7 @@
 | [docs/usage/quickstart.md](usage/quickstart.md) | 发布正文 | 首次配置、获取、连接和释放。 |
 | [docs/usage/connections.md](usage/connections.md) | 发布正文 | SSH、HTTPS、Token、host key 和文件传输。 |
 | [docs/usage/workflows.md](usage/workflows.md) | 发布正文 | 日常会话、同步、续租、调整、恢复和维护工作流。 |
-| [docs/usage/console.md](usage/console.md) | 发布正文 | 内置管理台五页、预览、确认和审计。 |
+| [docs/usage/console.md](usage/console.md) | 发布正文 | 内置管理台五页、明暗主题、预览、确认和审计。 |
 | [docs/usage/images.md](usage/images.md) | 发布正文 | 镜像来源、fingerprint、默认选择、退役和导入。 |
 | [docs/usage/troubleshooting.md](usage/troubleshooting.md) | 发布正文 | 按症状排查客户端、控制面、部署和镜像问题。 |
 

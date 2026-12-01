@@ -228,6 +228,16 @@ i18n.addResource("zh-CN", "translation", "vms.observation.firstLoadFailed", "无
 i18n.addResource("en", "translation", "vms.observation.firstLoadFailed", "The observation could not be read. Try again.");
 i18n.addResource("zh-CN", "translation", "vms.observation.notRunning", "VM 未运行，没有运行时指标。");
 i18n.addResource("en", "translation", "vms.observation.notRunning", "The VM is not running; no runtime metrics are available.");
+i18n.addResource("zh-CN", "translation", "shell.theme", "主题");
+i18n.addResource("en", "translation", "shell.theme", "Theme");
+i18n.addResource("zh-CN", "translation", "shell.themeLight", "浅色");
+i18n.addResource("en", "translation", "shell.themeLight", "Light");
+i18n.addResource("zh-CN", "translation", "shell.themeDark", "深色");
+i18n.addResource("en", "translation", "shell.themeDark", "Dark");
+i18n.addResource("zh-CN", "translation", "shell.themeSystem", "跟随系统");
+i18n.addResource("en", "translation", "shell.themeSystem", "System");
+i18n.addResource("zh-CN", "translation", "shell.themeCurrent", "主题：{{theme}}，点击切换");
+i18n.addResource("en", "translation", "shell.themeCurrent", "Theme: {{theme}}. Activate to switch.");
 
 export async function changeLocale(locale: Locale): Promise<void> {
   if (typeof window !== "undefined") window.localStorage.setItem("agent-vm-locale", locale);
