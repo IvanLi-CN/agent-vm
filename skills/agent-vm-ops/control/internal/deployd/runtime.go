@@ -1619,10 +1619,10 @@ func (runtime *HostRuntime) observeSlotSources(ctx context.Context, slot string)
 func (runtime *HostRuntime) observeSource(ctx context.Context, slot, source, action string) (map[string]any, time.Time, error) {
 	for attempt := 1; ; attempt++ {
 		result, observedAt, err := runtime.observeSourceOnce(ctx, slot, source, action)
-		// Inventory probes run outside state locks. The scheduler persists its
-		// maintenance cursor every second, so a single inventory can legitimately
-		// cross an epoch even without a guest transition. Require a coherent new
-		// sample; never reinterpret an inconsistent sample as healthy.
+		// Inventory probes run outside state locks, so a single sample can still
+		// legitimately cross a business transition without any guest change of its
+		// own. Require a coherent new sample; never reinterpret an inconsistent
+		// sample as healthy.
 		if err != nil || action != "admin-status" || inventoryObservationCoherent(result) || attempt >= 3 || ctx.Err() != nil {
 			return result, observedAt, err
 		}
