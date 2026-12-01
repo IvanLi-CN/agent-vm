@@ -83,11 +83,15 @@ func (s *Service) RunMaintenance(ctx context.Context, lane string) error {
 		cancelSweep()
 		page, err = s.reconcileMaintenancePageWithCursor(workCtx, laneCursor.ScanAfterTaskID, laneCursor.ScanAfterOperationAt, laneCursor.ScanAfterOperationID)
 	} else {
-		// Reclaim leftover verification instances before the age-GC page, which
-		// is allowed to consume the whole lane budget.
+		// Both sweeps run before the age-GC page, which is allowed to consume
+		// the whole lane budget. Each gets its own slice so neither can starve
+		// the other, and neither can starve the page.
 		sweepCtx, cancelSweep := context.WithTimeout(workCtx, maintenanceBudget/4)
-		s.sweepVerificationInstances(sweepCtx, now)
+		s.recycleFinishedHistory(sweepCtx, now)
 		cancelSweep()
+		verifyCtx, cancelVerify := context.WithTimeout(workCtx, maintenanceBudget/4)
+		s.sweepVerificationInstances(verifyCtx, now)
+		cancelVerify()
 		page, err = s.ageGCMaintenancePage(workCtx, laneCursor.ScanAfterTaskID)
 	}
 	if err == nil && (mutationLost() || !s.mutationAllowed()) {
@@ -561,6 +565,57 @@ func (s *Service) sweepExpiredBrowserSessions(ctx context.Context, now time.Time
 	s.sessionSweptAt = now
 	if deleted > 0 {
 		slog.Info("browser session retention sweep removed expired sessions", "deleted", deleted)
+	}
+}
+
+// historyRecyclePages bounds how many pages one sweep walks. Each page is its
+// own transaction, so no single write scales with the retained history.
+const historyRecyclePages = 8
+
+// recycleFinishedHistory removes terminal journal and audit rows that are
+// older than state_history_retention_seconds. It runs at most hourly from the
+// controller-owning slot and walks up to historyRecyclePages pages, stopping
+// early once the scan catches up with the end of the tables.
+//
+// More reports whether the scan reached the end of each table, not whether any
+// row was deleted, so a table holding more rows than one page never reports a
+// quiet round. The throttle therefore arms on every error-free sweep rather
+// than on a "fully drained" sweep, which a deployment of any size would never
+// reach.
+func (s *Service) recycleFinishedHistory(ctx context.Context, now time.Time) {
+	if !s.historySweptAt.IsZero() && now.Sub(s.historySweptAt) < time.Hour {
+		return
+	}
+	retention := time.Duration(s.Config.StateHistoryRetentionSeconds) * time.Second
+	if retention <= 0 {
+		return
+	}
+	total := state.HistoryRecycled{}
+	caughtUp := false
+	for page := 0; page < historyRecyclePages; page++ {
+		recycled, err := s.Store.RecycleFinishedHistory(ctx, now, retention, 0)
+		if err != nil {
+			slog.Warn("state history retention sweep failed", "error", err, "pages", page)
+			return
+		}
+		total.Operations += recycled.Operations
+		total.Audit += recycled.Audit
+		total.ManagementOperations += recycled.ManagementOperations
+		total.ManagementAudit += recycled.ManagementAudit
+		if !recycled.More {
+			caughtUp = true
+			break
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	s.historySweptAt = now
+	if total.Total() > 0 {
+		slog.Info("state history retention sweep removed finished rows",
+			"operations", total.Operations, "audit", total.Audit,
+			"management_operations", total.ManagementOperations, "management_audit", total.ManagementAudit,
+			"caught_up", caughtUp)
 	}
 }
 

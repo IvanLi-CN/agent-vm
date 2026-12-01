@@ -107,12 +107,13 @@ type Service struct {
 	resident            bool
 	ready               bool
 	sessionSweptAt      time.Time
+	historySweptAt      time.Time
+	verificationSweptAt time.Time
 	wake                func()
 	mutationGate        func() bool
 	mutationChanges     func() <-chan struct{}
 	mutationCommit      func(func() error) error
 	trafficAccepting    atomic.Bool
-	verificationSweptAt time.Time
 }
 
 type internalCleanupContextKey struct{}
@@ -2625,6 +2626,11 @@ func (s *Service) recordOperation(ctx context.Context, operationID, action strin
 
 func (s *Service) recordAudit(ctx context.Context, request protocol.Request, outcome string, cause error, response map[string]any) error {
 	detail := map[string]any{"phase": "dispatch"}
+	// The recycler keeps audit rows that name an unfinished operation, so the
+	// dispatch row must carry the identity it belongs to.
+	if operationID := stringValue(request["operation_id"]); operationID != "" {
+		detail["operation_id"] = operationID
+	}
 	if cause != nil {
 		control := protocol.AsError(cause)
 		detail["code"] = control.Code

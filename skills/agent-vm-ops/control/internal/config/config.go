@@ -17,6 +17,13 @@ import (
 	"time"
 )
 
+// state_history_retention_seconds is bounded so the retention window can be
+// neither instant nor overflowing when scaled to nanoseconds downstream.
+const (
+	minStateHistoryRetentionSeconds int64 = 60
+	maxStateHistoryRetentionSeconds int64 = 10 * 365 * 24 * 60 * 60
+)
+
 const defaultManagementSessionTTLSeconds int64 = 900
 const (
 	defaultManagementSessionTouchSeconds int64 = 900
@@ -124,6 +131,7 @@ type Config struct {
 	MaxLeaseSeconds                    int64            `json:"max_lease_seconds"`
 	CacheSeconds                       int64            `json:"cache_seconds"`
 	SweepSeconds                       int64            `json:"sweep_seconds"`
+	StateHistoryRetentionSeconds       int64            `json:"state_history_retention_seconds"`
 	WorkerTimeoutSeconds               int64            `json:"worker_timeout_seconds"`
 	DrainTimeoutSeconds                int64            `json:"drain_timeout_seconds"`
 	ActivationTimeoutSeconds           int64            `json:"activation_timeout_seconds"`
@@ -154,6 +162,7 @@ func Defaults() Config {
 		DiskLowBytes:                       10 * 1024 * 1024 * 1024,
 		DiskTargetBytes:                    20 * 1024 * 1024 * 1024,
 		SweepSeconds:                       1,
+		StateHistoryRetentionSeconds:       30 * 24 * 60 * 60,
 		WorkerTimeoutSeconds:               300,
 		DrainTimeoutSeconds:                8100,
 		ActivationTimeoutSeconds:           300,
@@ -289,6 +298,11 @@ func (c Config) Validate() error {
 	}
 	if c.SweepSeconds <= 0 || c.WorkerTimeoutSeconds <= 0 || c.DrainTimeoutSeconds <= 0 || c.ActivationTimeoutSeconds <= 0 {
 		return errors.New("config_invalid: scheduler and timeout values must be positive")
+	}
+	if c.StateHistoryRetentionSeconds < minStateHistoryRetentionSeconds || c.StateHistoryRetentionSeconds > maxStateHistoryRetentionSeconds {
+		// The consumer multiplies this by time.Second, so a value above the
+		// overflow bound would wrap negative and silently disable the sweep.
+		return fmt.Errorf("config_invalid: state_history_retention_seconds must be between %d and %d", minStateHistoryRetentionSeconds, maxStateHistoryRetentionSeconds)
 	}
 	if c.PortStart < 1024 || c.PortStart > 65535 {
 		return errors.New("config_invalid: port_start")

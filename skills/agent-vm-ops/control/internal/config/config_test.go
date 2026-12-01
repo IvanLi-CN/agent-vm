@@ -395,3 +395,25 @@ func TestUnifiedWebExampleDoesNotRequireLegacyPeerBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStateHistoryRetentionDefaultsToThirtyDays(t *testing.T) {
+	value := Defaults()
+	want := int64(30 * 24 * 60 * 60)
+	if value.StateHistoryRetentionSeconds != want {
+		t.Fatalf("state history retention default = %d, want %d", value.StateHistoryRetentionSeconds, want)
+	}
+	for _, value := range []int64{0, -1, 59, 10*365*24*60*60 + 1} {
+		invalid := validConfig()
+		invalid.StateHistoryRetentionSeconds = value
+		if err := invalid.Validate(); err == nil || !strings.Contains(err.Error(), "state_history_retention_seconds") {
+			t.Fatalf("retention window %d error = %v", value, err)
+		}
+	}
+	// A value that would overflow time.Duration once scaled to nanoseconds is
+	// refused here rather than silently disabling the sweep downstream.
+	overflowing := validConfig()
+	overflowing.StateHistoryRetentionSeconds = 9223372037
+	if err := overflowing.Validate(); err == nil || !strings.Contains(err.Error(), "state_history_retention_seconds") {
+		t.Fatalf("overflowing retention window error = %v", err)
+	}
+}
