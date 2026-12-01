@@ -26,11 +26,11 @@
 
 查询前必须验证实例名称、project、task、session 和 generation 的归属。每个原生读取使用 2 秒上限；不返回原始命令输出、路径、凭据或内部错误。
 
-CPU 使用率需要两次原生采样：服务端按 task 与 generation 在进程内保存上一次 `cpu.usage` 样本，使用 `ΔCPU时间 ÷ 墙钟时间 ÷ 分配 vCPU` 计算。缓存 TTL 为 60 秒，generation 变化即失效；它是显示辅助状态，不持久化、不参与准入、不推进 epoch。首次采样保持 `unverified`，由界面显示“采样中”。
+CPU 使用率需要两次原生采样：服务端按 task 与 generation 在进程内保存上一次 `cpu.usage` 样本，使用 `ΔCPU时间 ÷ 墙钟时间 ÷ 分配 vCPU × 100%` 计算。缓存 TTL 为 60 秒，generation 变化即失效；它是显示辅助状态，不持久化、不参与准入、不推进 epoch。首次采样保持 `unverified`，由界面显示“采样中”。
 
 `stale_after_seconds` 固定为 30。浏览器只在详情“性能指标”标签打开时每 10 秒拉取；切换标签或取消选择即停止。刷新失败时保留最后一次成功观测并显示失败原因；超过 30 秒后标为过期，不显示伪造的零值。该观测不提供历史、趋势或后端时间序列；历史与聚合继续由 Prometheus/Grafana 负责。
 
-VM 列表的租约筛选只覆盖非保留状态；新增 additive `hold=held|unheld` 查询参数用于保留筛选。既有 `lease.state=pinned` 是 ADR 0056 的兼容编码，管理台在界面上将保留显示为独立保护状态，但不改变该 wire 值。
+管理台使用 additive `hold=held|unheld` 查询参数筛选保留；`lease_state` 的 `effective`、`expired`、`absent`、`unknown` 排除保留中的 VM，而 `lease_state=pinned` 继续作为 ADR 0056 的兼容选择器返回保留中的 VM。管理台在界面上将保留显示为独立保护状态，但不改变该 wire 值。
 
 ## 取舍
 

@@ -77,6 +77,7 @@ export function observationForVM(vm: ManagedVM): VMObservation {
     guest_available: running ? true : vm.native_state === "unknown" || vm.native_state === "transitional" ? null : false,
     safe_code: failed ? "native_unavailable" : null,
   };
+  if (vm.state === "absent") return { ...base, observation_state: "missing", native_state: "absent", guest_available: false, safe_code: "native_missing", metrics: { cpu_usage_percent: unverifiedNumber(), memory_used_bytes: unverifiedBytes(), memory_peak_bytes: unverifiedBytes(), disk_used_bytes: unverifiedBytes(), network_received_bytes: unverifiedBytes(), network_sent_bytes: unverifiedBytes(), process_count: unverifiedNumber() } };
   if (failed) return { ...base, observation_state: "failed", metrics: { cpu_usage_percent: unverifiedNumber(), memory_used_bytes: unverifiedBytes(), memory_peak_bytes: unverifiedBytes(), disk_used_bytes: unverifiedBytes(), network_received_bytes: unverifiedBytes(), network_sent_bytes: unverifiedBytes(), process_count: unverifiedNumber() } };
   if (!running) return { ...base, observation_state: "available", metrics: { cpu_usage_percent: unverifiedNumber(), memory_used_bytes: unverifiedBytes(), memory_peak_bytes: unverifiedBytes(), disk_used_bytes: vm.resources.disk_bytes ? bytes(Number(vm.resources.disk_bytes) * 0.34) : unverifiedBytes(), network_received_bytes: unverifiedBytes(), network_sent_bytes: unverifiedBytes(), process_count: unverifiedNumber() } };
   const memory = Number(vm.resources.memory_bytes ?? "0");

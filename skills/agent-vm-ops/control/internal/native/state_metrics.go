@@ -49,7 +49,10 @@ func ParseStateMetrics(value map[string]any) (StateMetrics, error) {
 	if network := nestedMap(value, "network"); network != nil {
 		var received, sent int64
 		var hasReceived, hasSent bool
-		for _, raw := range network {
+		for name, raw := range network {
+			if strings.EqualFold(name, "lo") {
+				continue
+			}
 			device, ok := raw.(map[string]any)
 			if !ok {
 				continue

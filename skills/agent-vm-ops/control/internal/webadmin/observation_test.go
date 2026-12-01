@@ -165,3 +165,24 @@ func TestVMInventoryFiltersHeldAndUnheld(t *testing.T) {
 		t.Fatalf("unheld results = %#v", ids)
 	}
 }
+
+func TestVMObservationEndpointRejectsUnknownAndUnavailable(t *testing.T) {
+	authority, store, cfg := testAuthority(t)
+	now := time.Now().UTC()
+	task := webObservationTask(t, store, now)
+	request := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req = req.WithContext(WithPeerUID(req.Context(), cfg.WebUID))
+		req.Header.Set(forwardedActorHeader, "admin@example")
+		recorder := httptest.NewRecorder()
+		authority.Handler().ServeHTTP(recorder, req)
+		return recorder
+	}
+	if response := request("/internal/v1/management/vms/missing-task/observation"); response.Code != http.StatusNotFound {
+		t.Fatalf("missing task status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := request("/internal/v1/management/vms/" + task.TaskID + "/observation"); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unavailable observation status=%d body=%s", response.Code, response.Body.String())
+	}
+}

@@ -147,3 +147,70 @@ func TestObserveVMKeepsMissingAndFailedStatesExplicit(t *testing.T) {
 		t.Fatalf("failed observation = %#v", failed)
 	}
 }
+
+func TestObserveCPUPercentKeepsSubSecondBaseline(t *testing.T) {
+	service := &Service{}
+	task := &state.Task{TaskID: "cpu-task", Generation: 1, ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`}
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if _, ok := service.observeCPUPercent(task, now, 1_000_000_000); ok {
+		t.Fatal("first sample was accepted")
+	}
+	if _, ok := service.observeCPUPercent(task, now.Add(500*time.Millisecond), 2_000_000_000); ok {
+		t.Fatal("sub-second sample overwrote the baseline")
+	}
+	percent, ok := service.observeCPUPercent(task, now.Add(10*time.Second), 3_000_000_000)
+	if !ok || percent != 10 {
+		t.Fatalf("sampled CPU = %v ok=%v", percent, ok)
+	}
+}
+
+func TestObserveCPUPercentInvalidatesOnGenerationAndTTL(t *testing.T) {
+	service := &Service{}
+	task := &state.Task{TaskID: "cpu-task", Generation: 1, ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`}
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	service.observeCPUPercent(task, now, 1_000_000_000)
+	if percent, ok := service.observeCPUPercent(task, now.Add(10*time.Second), 3_000_000_000); !ok || percent != 10 {
+		t.Fatalf("initial sample = %v ok=%v", percent, ok)
+	}
+	task.Generation = 2
+	if _, ok := service.observeCPUPercent(task, now.Add(11*time.Second), 4_000_000_000); ok {
+		t.Fatal("generation change reused the old baseline")
+	}
+	if percent, ok := service.observeCPUPercent(task, now.Add(21*time.Second), 6_000_000_000); !ok || percent != 10 {
+		t.Fatalf("post-generation sample = %v ok=%v", percent, ok)
+	}
+	if _, ok := service.observeCPUPercent(task, now.Add(82*time.Second), 8_000_000_000); ok {
+		t.Fatal("expired sample was reused")
+	}
+	if percent, ok := service.observeCPUPercent(task, now.Add(92*time.Second), 10_000_000_000); !ok || percent != 10 {
+		t.Fatalf("post-TTL sample = %v ok=%v", percent, ok)
+	}
+}
+
+func TestObserveVMReportsOwnershipFailure(t *testing.T) {
+	store, err := state.OpenForTest(t.TempDir() + "/state.sqlite3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	lease := now.Add(30 * time.Minute).Format(time.RFC3339Nano)
+	task := state.Task{
+		TaskID: "ownership-task", SessionID: "ownership-session", Generation: 1, State: stateActive,
+		InstanceName: "agent-vm-ownership-task", ImageFingerprint: strings.Repeat("a", 64),
+		ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`, ResourceReservationJSON: `{}`,
+		LeaseExpiresAt: &lease, CreatedAt: now.Format(time.RFC3339Nano), UpdatedAt: now.Format(time.RFC3339Nano),
+	}
+	if err := store.InsertTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	guest := &observationGuest{startupGuest: startupGuest{config: observationOwnership("different-task", task.SessionID)}}
+	service := New(store, config.Config{Project: "agents"}, Options{Guest: guest, Clock: func() time.Time { return now }})
+	observation, err := service.ObserveVM(context.Background(), task.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observation["observation_state"] != "failed" || observation["safe_code"] != "ownership_unverified" {
+		t.Fatalf("ownership failure = %#v", observation)
+	}
+}

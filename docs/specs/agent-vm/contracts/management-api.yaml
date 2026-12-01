@@ -403,7 +403,7 @@ paths:
             enum: [effective, expired, absent, unknown, pinned]
         - name: hold
           in: query
-          description: Filter by VM hold. Lease states already exclude held VMs.
+          description: Filter by VM hold. The console uses this instead of lease_state=pinned; lease_state=pinned remains a compatibility selector for held VMs.
           schema:
             type: string
             enum: [held, unheld]

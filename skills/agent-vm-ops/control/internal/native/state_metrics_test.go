@@ -14,6 +14,7 @@ func TestParseStateMetricsReadsBoundedRuntimeValues(t *testing.T) {
 		"network": map[string]any{
 			"eth0": map[string]any{"counters": map[string]any{"bytes_received": float64(100), "bytes_sent": float64(50)}},
 			"eth1": map[string]any{"counters": map[string]any{"bytes_received": float64(25), "bytes_sent": float64(10)}},
+			"lo":   map[string]any{"counters": map[string]any{"bytes_received": float64(1000), "bytes_sent": float64(500)}},
 		},
 		"processes": float64(17),
 	}

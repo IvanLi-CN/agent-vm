@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Copy, ExternalLink, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { actionLabel, formatBytes, formatDateTime, formatNumber, shortFingerprint, stateLabel } from "../app/format";
+import { actionLabel, formatBytes, formatDateTime, formatNumber, observationIsStale, shortFingerprint, stateLabel } from "../app/format";
 import { ManagementRequestError, createOperationId, getVMObservation, listVMs, previewVMAction, submitVMAction } from "../app/api";
 import { useManagementAuth } from "../app/auth";
 import { useOperationRecovery } from "../app/operationRecovery";
@@ -147,8 +147,7 @@ function VMDetail({ vm, locale, onAction, actionError }: { vm: ManagedVM | null;
   }, [tab]);
   if (!vm) return <Panel className="detail-rail"><EmptyState title={t("vms.detailEmpty")} /></Panel>;
   const observation = observationQuery.data && observationQuery.data.task_id === vm.task_id && observationQuery.data.generation === vm.generation ? observationQuery.data : null;
-  const observedAt = observation?.observed_at ? Date.parse(observation.observed_at) : null;
-  const stale = observedAt !== null && Number.isFinite(observedAt) && now - observedAt > (observation?.stale_after_seconds ?? 30) * 1000;
+  const stale = observationIsStale(observation?.observed_at ?? null, observation?.stale_after_seconds ?? 30, now);
   const observationState = stale ? "stale" : observation?.observation_state ?? (observationQuery.isError ? "failed" : "unverified");
   const tabs: Array<{ id: VMTab; label: string }> = [
     { id: "detail", label: t("vms.tabDetail") },
@@ -191,14 +190,14 @@ function VMBasicTab({ vm, locale }: { vm: ManagedVM; locale: Locale }) {
 function VMMetricsTab({ vm, locale, observation, observationState, stale, queryError, fetching, onRefresh }: { vm: ManagedVM; locale: Locale; observation: VMObservation | null; observationState: string; stale: boolean; queryError: boolean; fetching: boolean; onRefresh: () => void }) {
   const { t } = useTranslation();
   if (!observation && !queryError) return <div className="loading-rows"><span /><span /><span /></div>;
-  if (!observation) return <EmptyState title={t("vms.observationUnavailable")} description={t("vms.observation.refreshFailed")} />;
+  if (!observation) return <EmptyState title={t("vms.observationUnavailable")} description={t("vms.observation.firstLoadFailed")} />;
   const metrics = observation.metrics;
   const memoryLimit = vm.resources.memory_bytes;
   const diskLimit = vm.resources.disk_bytes;
   const memoryUsage = usagePercent(metrics.memory_used_bytes.value_bytes, memoryLimit);
   const diskUsage = usagePercent(metrics.disk_used_bytes.value_bytes, diskLimit);
   const cpuValue = metrics.cpu_usage_percent.value;
-  const cpuDisplay = cpuValue !== null ? `${formatNumber(cpuValue, locale, 1)}%` : observation.observation_state === "available" && observation.native_state === "running" ? t("vms.sampling") : "—";
+  const cpuDisplay = cpuValue !== null ? `${formatNumber(cpuValue, locale, 1)}%` : observationState === "available" && !queryError && observation.native_state === "running" ? t("vms.sampling") : "—";
   const guestValue = observation.guest_available === true ? t("vms.guestReady") : observation.guest_available === false ? t("vms.guestUnavailable") : t("vms.guestUnknown");
   const reason = observation.safe_code ? t(`vms.observation.${observation.safe_code}`, { defaultValue: t("vms.observation.unavailable") }) : null;
   return <div className="observation-panel">

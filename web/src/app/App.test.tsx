@@ -97,6 +97,8 @@ describe("management console workflow", () => {
     expect(await screen.findByText("37.5%")).toBeInTheDocument();
     await user.click(screen.getByRole("option", { name: /task aurora 02/i }));
     expect(await screen.findByRole("tab", { name: /基础信息|Basics/i })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: /性能指标|Metrics/i }));
+    expect(await screen.findByText(/采样中|Sampling/i)).toBeInTheDocument();
   });
 
   it("keeps failed observations explicit without zero-filling metrics", async () => {
@@ -107,6 +109,21 @@ describe("management console workflow", () => {
     await user.click(await screen.findByRole("option", { name: /task delta 04/i }));
     await user.click(screen.getByRole("tab", { name: /性能指标|Metrics/i }));
     expect(await screen.findByText(/无法读取原生状态|Native status could not be read/i)).toBeInTheDocument();
+  });
+
+  it("filters the list by hold without conflating the lease filter", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderApp();
+    expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
+    const hold = await screen.findByRole("combobox", { name: /保留|Hold/i });
+    hold.focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    expect(screen.getByRole("option", { name: /task aurora 02/i })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /task example 01/i })).not.toBeInTheDocument();
   });
 
   it("serializes maintenance and Token confirmation dialogs", async () => {

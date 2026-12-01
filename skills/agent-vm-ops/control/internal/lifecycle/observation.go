@@ -185,16 +185,17 @@ func (s *Service) observeCPUPercent(task *state.Task, now time.Time, usageNS int
 	if s.observationSamples == nil {
 		s.observationSamples = make(map[string]observationCPUSample)
 	}
+	next := observationCPUSample{generation: task.Generation, usageNS: usageNS, at: now}
 	previous, ok := s.observationSamples[task.TaskID]
-	s.observationSamples[task.TaskID] = observationCPUSample{generation: task.Generation, usageNS: usageNS, at: now}
-	if len(s.observationSamples) > 256 {
-		for candidate, sample := range s.observationSamples {
-			if now.Sub(sample.at) > 2*observationSampleTTL {
-				delete(s.observationSamples, candidate)
-			}
-		}
+	if !ok || previous.generation != task.Generation || !now.After(previous.at) || now.Sub(previous.at) > observationSampleTTL {
+		s.observationSamples[task.TaskID] = next
+		s.pruneObservationSamples(now)
+		return 0, false
 	}
-	if !ok || previous.generation != task.Generation || now.Sub(previous.at) > observationSampleTTL || !now.After(previous.at) {
+	elapsed := now.Sub(previous.at)
+	if elapsed < time.Second {
+		// Keep the earlier baseline so a later poll measures a real interval
+		// instead of continually resetting it below the one-second floor.
 		return 0, false
 	}
 	resources, err := decodeResourceMap(task.ResourcesJSON, "task resources", false)
@@ -203,15 +204,28 @@ func (s *Service) observeCPUPercent(task *state.Task, now time.Time, usageNS int
 	}
 	delta := usageNS - previous.usageNS
 	if delta < 0 {
-		return 0, false
-	}
-	elapsed := now.Sub(previous.at)
-	if elapsed < time.Second {
+		s.observationSamples[task.TaskID] = next
+		s.pruneObservationSamples(now)
 		return 0, false
 	}
 	percent := float64(delta) / float64(elapsed.Nanoseconds()) / float64(resources["cpu"]) * 100
 	if math.IsNaN(percent) || math.IsInf(percent, 0) || percent < 0 {
+		s.observationSamples[task.TaskID] = next
+		s.pruneObservationSamples(now)
 		return 0, false
 	}
+	s.observationSamples[task.TaskID] = next
+	s.pruneObservationSamples(now)
 	return math.Round(percent*10) / 10, true
+}
+
+func (s *Service) pruneObservationSamples(now time.Time) {
+	if len(s.observationSamples) <= 256 {
+		return
+	}
+	for candidate, sample := range s.observationSamples {
+		if now.Sub(sample.at) > 2*observationSampleTTL {
+			delete(s.observationSamples, candidate)
+		}
+	}
 }

@@ -42,7 +42,7 @@ OIDC callback 兼容签发方返回的单值 `iss` 与 `scope`。存在 `iss` �
 
 VM 清单只有在 task 为 `active` 且租约时间有效时才能显示 `lease.state=effective`，与生命周期接口保持一致。`active` 且存在 VM 保留时显示 `lease.state=pinned`，`expires_at` 保留冻结值且不推断租约继续延长；`pinned` 对象必须包含保留时间与必填理由。准备中、缓存、收尾或失败记录即使保留未来到期时间，也不能据此宣称有效租约；此时保留时间并显示 `unknown`。已到期、缺失或无法解析的租约分别保留 `expired`、`absent` 或 `unknown`，不推测实例可用性。
 
-VM 列表的 `lease_state` 筛选只覆盖非保留状态；保留状态使用独立 additive `hold=held|unheld` 查询参数。`lease.state=pinned` 仍是协议 4 和旧客户端的兼容 wire 值，不因界面拆分而删除。
+管理台使用独立 additive `hold=held|unheld` 查询参数筛选保留。`lease_state` 的 `effective`、`expired`、`absent`、`unknown` 排除保留中的 VM；`lease_state=pinned` 仍是协议 4 和旧客户端的兼容选择器，返回保留中的 VM，不因界面拆分而删除。
 
 `GET /api/v1/vms/{task_id}/observation` 返回详情专用的点观测：CPU 使用率、内存使用/峰值、根磁盘使用、网络累计收发、进程数、原生状态和 guest 可用性。缺失值保持 null 与 `unverified`，不得转换为零；服务端不提供历史或趋势，浏览器在详情性能标签打开时按 10 秒轮询并在 30 秒后标记过期。CPU 使用率由服务端两次原生采样计算，首次采样为 `unverified`。
 
@@ -126,6 +126,7 @@ API 使用稳定的机器错误码、阶段和少量安全结构化字段白名�
 - `image-import-split-request.json` 覆盖分离的 metadata 和 rootfs payload 声明。
 - `vm-action-request.json` 覆盖绑定预览的 restart 请求。
 - `operation.json` 覆盖持久异步进度和当前 issuer/subject actor。
+- `vm-observation.json` 覆盖单 VM 时点性能指标、原生状态和未观测字段的 null 形状。
 - `audit-page.json` 覆盖当前 actor、typed rejected-request actor 或显式未知历史 actor，以及可选 reason、目标和结果。
 - `system.json` 覆盖统一服务、Caddy、rqlite 和 Incus readiness。
 - `error.json` 覆盖不包含内部诊断的 stale-target 冲突。

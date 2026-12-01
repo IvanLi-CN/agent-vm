@@ -26,6 +26,12 @@ export function shortFingerprint(value: string): string {
   return `${value.slice(0, 8)}…${value.slice(-6)}`;
 }
 
+export function observationIsStale(observedAt: string | null, staleAfterSeconds: number, now: number): boolean {
+  if (!observedAt) return false;
+  const observed = Date.parse(observedAt);
+  return Number.isFinite(observed) && now - observed > staleAfterSeconds * 1000;
+}
+
 export function stateTone(state: ObservationState | string): "success" | "warning" | "danger" | "neutral" {
   if (["available", "passed", "ready", "succeeded", "active", "effective"].includes(state)) return "success";
   if (["stale", "unverified", "running", "queued", "reconciling", "preparing", "verifying", "unknown", "outcome_unknown", "pinned"].includes(state)) return "warning";

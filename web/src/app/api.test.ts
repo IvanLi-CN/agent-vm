@@ -137,6 +137,14 @@ describe("mock image uploads", () => {
     expect(failed.observation_state).toBe("failed");
     expect(failed.safe_code).toBe("native_unavailable");
     expect(failed.metrics.memory_used_bytes.value_bytes).toBeNull();
+    await expect(getVMObservation("missing-vm")).rejects.toMatchObject({ code: "not_found" });
+    const absent = mockState.vms[0];
+    absent.state = "absent";
+    absent.native_state = "absent";
+    const missing = await getVMObservation(absent.task_id);
+    expect(missing.observation_state).toBe("missing");
+    expect(missing.safe_code).toBe("native_missing");
+    expect(missing.metrics.disk_used_bytes.value_bytes).toBeNull();
   });
 
   it("keeps default image references and selection version aligned", async () => {

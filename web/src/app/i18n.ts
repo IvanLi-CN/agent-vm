@@ -224,6 +224,8 @@ i18n.addResource("zh-CN", "translation", "vms.observation.stale", "观测已过�
 i18n.addResource("en", "translation", "vms.observation.stale", "The observation is stale; the last successful values are no longer fresh.");
 i18n.addResource("zh-CN", "translation", "vms.observation.refreshFailed", "刷新失败，显示最后一次观测。");
 i18n.addResource("en", "translation", "vms.observation.refreshFailed", "Refresh failed; showing the last observation.");
+i18n.addResource("zh-CN", "translation", "vms.observation.firstLoadFailed", "无法读取观测，请重试。");
+i18n.addResource("en", "translation", "vms.observation.firstLoadFailed", "The observation could not be read. Try again.");
 i18n.addResource("zh-CN", "translation", "vms.observation.notRunning", "VM 未运行，没有运行时指标。");
 i18n.addResource("en", "translation", "vms.observation.notRunning", "The VM is not running; no runtime metrics are available.");
 

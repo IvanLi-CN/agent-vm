@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatActor, formatBytes, formatDateTime, shortFingerprint, stateTone } from "./format";
+import { formatActor, formatBytes, formatDateTime, observationIsStale, shortFingerprint, stateTone } from "./format";
 
 describe("management formatting", () => {
   it("keeps byte values readable without losing unknown state", () => {
@@ -13,6 +13,14 @@ describe("management formatting", () => {
 
   it("shortens fingerprints without changing the identity source", () => {
     expect(shortFingerprint("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).toBe("aaaaaaaa…aaaaaa");
+  });
+
+  it("marks observations stale only after the freshness window", () => {
+    const observedAt = "2026-01-15T10:20:30Z";
+    const observed = Date.parse(observedAt);
+    expect(observationIsStale(observedAt, 30, observed + 29_999)).toBe(false);
+    expect(observationIsStale(observedAt, 30, observed + 30_001)).toBe(true);
+    expect(observationIsStale(null, 30, observed)).toBe(false);
   });
 
   it("uses semantic tones for state", () => {
