@@ -138,6 +138,8 @@ SQLite 和 rqlite 状态读取不得仅因新增未知表、视图、索引或�
 
 `agent-vm-deployd` 的 `/metrics` 接口必须将 `admin-metrics` 与 `admin-status` 调度为独立观测通道。待完成或失败的清单读取不得擦除最近有效的容量指标族；容量读取待完成或失败时，也不得保留失败清单采样中的任务行。保留的来源快照必须保留原始观测时间戳，并暴露各来源的健康或新鲜度失败；Deployd 不得用伪造的零值替换不可用数据。Prometheus 只抓取 Deployd 的 `/metrics`，使用 `job="agent-vm-deployd"`；槽位级指标必须带 `slot` 标签，以支持切换期间两个槽位同时存活。蓝、绿槽位必须使用各自独立的快照目录，不得共享。`admin-status` 必须采用键集分页，默认每页 25 条、最多 100 条，并发探测不超过 8 个任务；任务取得并发槽位后探测上限为 2 秒，整页上限为 8 秒，排队不消耗任务预算；返回 `partial`、`unknown`、`observation_consistent`、`probed`、`verified` 和 `timed_out`，不得将未知的原生状态当成健康。inventory timeout 或 partial 只阻止部署类操作，不单独证明数据库或业务服务不可用；其他权威来源或现役 controller lease 失败时才按合同 fencing。
 
+管理台详情可以按单个 task 读取时点原生性能指标（CPU、内存、磁盘、网络和进程），但不得进入 VM 列表分页或产生逐行 N+1 原生查询。该观测必须复用既有观测新鲜度语义，缺失值保持 `null` 和 `unverified`，不得转换为零；服务端不提供历史或趋势。CPU 使用率只能由两次原生采样计算，首次采样保持未验证。
+
 这些观测约束的术语分别为独立观测通道、待完成或失败的清单读取、最近有效的容量指标族、保留的来源快照和原始观测时间戳。
 
 ### REQ-AGENT-VM-020 - 认证管理边界
@@ -340,6 +342,16 @@ TypeScript/Bun 同步助手将受 Git 跟踪且未忽略的工作树文件传输
 - [桌面端会话失效独立认证错误页](assets/agent-vm-auth-expired-desktop.png)
 - [移动端会话失效独立认证错误页](assets/agent-vm-auth-expired-mobile.png)
 
+VM 详情观测使用本地 `ui_demo` 的模拟数据取得视觉证据，桌面视口为 `1440×900`、平板 `1024×900`、移动 `390×844` CSS 像素。截图覆盖列表 chip 行内排列、保留块理由、基础信息/性能指标/动作三个标签、有效租约 badge，以及桌面与移动的指标网格；不连接真实后端、原生实例或登录会话。
+
+- [桌面端保留 VM 基础信息](assets/vm-detail-hold-desktop.png)
+- [桌面端性能指标](assets/vm-detail-metrics-desktop.png)
+- [桌面端有效租约 badge](assets/vm-lease-effective-desktop.png)
+- [桌面端动作标签](assets/vm-detail-actions-desktop.png)
+- [平板性能指标](assets/vm-detail-metrics-tablet.png)
+- [移动端保留 VM 基础信息](assets/vm-detail-hold-mobile.png)
+- [移动端性能指标](assets/vm-detail-metrics-mobile.png)
+
 - [部署容量看板](assets/deployment-capacity.png)
 - [部署清单与操作看板](assets/deployment-inventory.png)
 - [Deployd 双槽位看板](assets/deployment-deployd.png)
@@ -381,6 +393,7 @@ TypeScript/Bun 同步助手将受 Git 跟踪且未忽略的工作树文件传输
 - [VM 保留与租约区间](../../adr/0056-agent-vm-vm-hold-and-lease-bands.md)
 - [镜像验收实例的归属与回收](../../adr/0060-agent-vm-verification-instance-reclaim.md)
 - [调度簿记与业务状态纪元](../../adr/0061-agent-vm-scheduler-bookkeeping-epoch.md)
+- [管理台 per-VM 运行时观测](../../adr/0062-agent-vm-per-vm-runtime-observation.md)
 
 ## 相关材料
 

@@ -52,6 +52,7 @@ describe("management console workflow", () => {
     await user.click(await screen.findByRole("option", { name: /task aurora 02/i }));
     expect(screen.getAllByText(/保留中|Held/i).length).toBeGreaterThan(0);
     expect(screen.getByText("Awaiting owner review of the migration result")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /动作|Actions/i }));
     expect(screen.getByRole("button", { name: /取消保留|clear hold/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /释放租约|release lease/i })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /销毁|destroy/i }));
@@ -77,12 +78,35 @@ describe("management console workflow", () => {
     window.history.replaceState({}, "", "/vms");
     renderApp();
     expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
+    await user.click(await screen.findByRole("tab", { name: /动作|Actions/i }));
     const trigger = await screen.findByRole("button", { name: /释放租约|release lease/i });
     await user.click(trigger);
     const reason = await screen.findByRole("textbox", { name: /原因|reason/i });
     expect(reason).toHaveFocus();
     await user.click(screen.getByRole("button", { name: /取消|cancel/i }));
     expect(trigger).toHaveFocus();
+  });
+
+  it("defaults to basics and resets the detail tab when the VM changes", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderApp();
+    expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /基础信息|Basics/i })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("tab", { name: /性能指标|Metrics/i }));
+    expect(await screen.findByText("37.5%")).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /task aurora 02/i }));
+    expect(await screen.findByRole("tab", { name: /基础信息|Basics/i })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps failed observations explicit without zero-filling metrics", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderApp();
+    expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
+    await user.click(await screen.findByRole("option", { name: /task delta 04/i }));
+    await user.click(screen.getByRole("tab", { name: /性能指标|Metrics/i }));
+    expect(await screen.findByText(/无法读取原生状态|Native status could not be read/i)).toBeInTheDocument();
   });
 
   it("serializes maintenance and Token confirmation dialogs", async () => {

@@ -1,4 +1,4 @@
-import type { AgentToken, AuditEvent, ImageReferenceCounts, ManagedImage, ManagedVM, ManagementSession, Operation, Overview, SystemStatus } from "./types";
+import type { AgentToken, AuditEvent, ImageReferenceCounts, ManagedImage, ManagedVM, ManagementSession, Operation, Overview, SystemStatus, VMObservation } from "./types";
 
 export const session: ManagementSession = {
   issuer: "https://issuer.example.invalid",
@@ -59,6 +59,39 @@ export const vms: ManagedVM[] = [
   { ...baseVM, task_id: "task_delta_04", session_id: "session_delta_04", generation: "33", resource_version: "vm:task_delta_04:revision-8", state: "failed", native_state: "unknown", guest_availability: "unknown", lease: { state: "expired", expires_at: "2026-01-14T22:10:00Z" }, last_error: { code: "authority_unavailable", phase: "native_action", retryable: true }, port_mappings: [], allowed_actions: ["release", "destroy"] },
   { ...baseVM, task_id: "task_echo_05", session_id: "session_echo_05", generation: "11", resource_version: "vm:task_echo_05:revision-3", state: "preparing", native_state: "transitional", guest_availability: "unavailable", image: { fingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", version_label: "2026.01" }, lease: { state: "unknown", expires_at: null }, resources: { cpu_vcpu: 2, memory_bytes: "4294967296", disk_bytes: "21474836480" }, port_mappings: [], allowed_actions: ["release", "destroy"] },
 ];
+
+export function observationForVM(vm: ManagedVM): VMObservation {
+  const observedAt = new Date().toISOString();
+  const number = (value: number) => ({ state: "available" as const, value, observed_at: observedAt });
+  const bytes = (value: number) => ({ state: "available" as const, value_bytes: String(Math.round(value)), observed_at: observedAt });
+  const unverifiedNumber = () => ({ state: "unverified" as const, value: null, observed_at: null });
+  const unverifiedBytes = () => ({ state: "unverified" as const, value_bytes: null, observed_at: null });
+  const failed = vm.state === "failed";
+  const running = vm.state === "active" && vm.native_state === "running";
+  const base = {
+    task_id: vm.task_id,
+    generation: vm.generation,
+    observed_at: failed ? null : observedAt,
+    stale_after_seconds: 30,
+    native_state: vm.native_state,
+    guest_available: running ? true : vm.native_state === "unknown" || vm.native_state === "transitional" ? null : false,
+    safe_code: failed ? "native_unavailable" : null,
+  };
+  if (failed) return { ...base, observation_state: "failed", metrics: { cpu_usage_percent: unverifiedNumber(), memory_used_bytes: unverifiedBytes(), memory_peak_bytes: unverifiedBytes(), disk_used_bytes: unverifiedBytes(), network_received_bytes: unverifiedBytes(), network_sent_bytes: unverifiedBytes(), process_count: unverifiedNumber() } };
+  if (!running) return { ...base, observation_state: "available", metrics: { cpu_usage_percent: unverifiedNumber(), memory_used_bytes: unverifiedBytes(), memory_peak_bytes: unverifiedBytes(), disk_used_bytes: vm.resources.disk_bytes ? bytes(Number(vm.resources.disk_bytes) * 0.34) : unverifiedBytes(), network_received_bytes: unverifiedBytes(), network_sent_bytes: unverifiedBytes(), process_count: unverifiedNumber() } };
+  const memory = Number(vm.resources.memory_bytes ?? "0");
+  const disk = Number(vm.resources.disk_bytes ?? "0");
+  const cpu = vm.resources.cpu_vcpu ?? 0;
+  return { ...base, observation_state: "available", metrics: {
+    cpu_usage_percent: vm.task_id === "task_aurora_02" || cpu <= 0 ? unverifiedNumber() : number(37.5),
+    memory_used_bytes: memory > 0 ? bytes(memory * 0.42) : unverifiedBytes(),
+    memory_peak_bytes: memory > 0 ? bytes(memory * 0.55) : unverifiedBytes(),
+    disk_used_bytes: disk > 0 ? bytes(disk * 0.34) : unverifiedBytes(),
+    network_received_bytes: bytes(1.2 * 1024 ** 3),
+    network_sent_bytes: bytes(300 * 1024 ** 2),
+    process_count: number(42),
+  } };
+}
 
 export const images: ManagedImage[] = [
   { fingerprint: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", resource_version: "image:bbbb:revision-3", name: "legacy-default", version_label: "legacy-default", architecture: "x86_64", instance_type: "container", source: { kind: "legacy_config", source_id: null }, state: "available", verification: { integrity: "legacy_unverified", suitability: "not_assessed", findings: [] }, is_default: true, default_compatibility: "legacy_unverified", references: { default: 1, active: 1, cached: 1, releasing: 0, pending_creation: 0, verification: 0 }, created_at: "2025-10-01T00:00:00Z" },

@@ -401,6 +401,12 @@ paths:
           schema:
             type: string
             enum: [effective, expired, absent, unknown, pinned]
+        - name: hold
+          in: query
+          description: Filter by VM hold. Lease states already exclude held VMs.
+          schema:
+            type: string
+            enum: [held, unheld]
         - $ref: "#/components/parameters/Query"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
@@ -464,6 +470,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ActionPreview"
+        default:
+          $ref: "#/components/responses/Problem"
+
+  /vms/{task_id}/observation:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    get:
+      tags: [VMs]
+      operationId: getManagedVMObservation
+      summary: Read one existing VM's point-in-time native observation
+      description: Requires the administrator observe_admin capability. Returns a bounded native observation without historical series or zero-filled missing values.
+      x-required-capabilities: [observe_admin]
+      security:
+        - browserSession: []
+      responses:
+        "200":
+          description: Point-in-time native observation for one managed VM.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VMObservation"
+              examples:
+                synthetic:
+                  summary: Synthetic observation with verified runtime metrics
+                  externalValue: ./management/examples/vm-observation.json
         default:
           $ref: "#/components/responses/Problem"
 
@@ -1656,6 +1687,51 @@ components:
           type: string
           minLength: 1
           maxLength: 512
+    VMObservation:
+      type: object
+      additionalProperties: false
+      required: [task_id, generation, observation_state, observed_at, stale_after_seconds, native_state, guest_available, safe_code, metrics]
+      properties:
+        task_id:
+          type: string
+        generation:
+          type: string
+          pattern: "^(0|[1-9][0-9]*)$"
+        observation_state:
+          type: string
+          enum: [available, missing, failed, unverified]
+        observed_at:
+          type: [string, "null"]
+          format: date-time
+        stale_after_seconds:
+          type: integer
+          minimum: 1
+        native_state:
+          type: string
+          enum: [running, stopped, absent, transitional, unknown]
+        guest_available:
+          type: [boolean, "null"]
+        safe_code:
+          type: [string, "null"]
+        metrics:
+          type: object
+          additionalProperties: false
+          required: [cpu_usage_percent, memory_used_bytes, memory_peak_bytes, disk_used_bytes, network_received_bytes, network_sent_bytes, process_count]
+          properties:
+            cpu_usage_percent:
+              $ref: "#/components/schemas/ObservedNumber"
+            memory_used_bytes:
+              $ref: "#/components/schemas/ObservedBytes"
+            memory_peak_bytes:
+              $ref: "#/components/schemas/ObservedBytes"
+            disk_used_bytes:
+              $ref: "#/components/schemas/ObservedBytes"
+            network_received_bytes:
+              $ref: "#/components/schemas/ObservedBytes"
+            network_sent_bytes:
+              $ref: "#/components/schemas/ObservedBytes"
+            process_count:
+              $ref: "#/components/schemas/ObservedNumber"
     VMPage:
       type: object
       additionalProperties: false

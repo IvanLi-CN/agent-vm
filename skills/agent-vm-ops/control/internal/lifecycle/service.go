@@ -97,6 +97,8 @@ type Service struct {
 	maintenance         sync.Mutex
 	activeMu            sync.Mutex
 	activeOps           map[string]int
+	observationMu       sync.Mutex
+	observationSamples  map[string]observationCPUSample
 	admissionMu         sync.Mutex
 	lockDir             string
 	storageMu           sync.Mutex
@@ -185,7 +187,7 @@ func New(store *state.Store, cfg config.Config, options Options) *Service {
 	if lockDir == "" && cfg.StoragePath != "" {
 		lockDir = filepath.Join(cfg.StoragePath, "locks")
 	}
-	service := &Service{Store: store, Config: cfg, Guest: options.Guest, Clock: clock, Snapshots: options.Snapshots, CPU: options.CPU, Memory: options.Memory, Release: options.Release, lockDir: lockDir, resident: options.Resident, ready: false, wake: options.Wake, actionLocks: make(map[string]*sync.Mutex), activeOps: make(map[string]int)}
+	service := &Service{Store: store, Config: cfg, Guest: options.Guest, Clock: clock, Snapshots: options.Snapshots, CPU: options.CPU, Memory: options.Memory, Release: options.Release, lockDir: lockDir, resident: options.Resident, ready: false, wake: options.Wake, actionLocks: make(map[string]*sync.Mutex), activeOps: make(map[string]int), observationSamples: make(map[string]observationCPUSample)}
 	service.trafficAccepting.Store(false)
 	return service
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mockState } from "./mockData";
-import { getVM, ManagementRequestError, previewImageAction, previewMaintenance, previewVMAction, startImageImport, submitImageAction, submitMaintenance, submitVMAction, uploadImageImportContent } from "./api";
+import { getVM, getVMObservation, listVMs, ManagementRequestError, previewImageAction, previewMaintenance, previewVMAction, startImageImport, submitImageAction, submitMaintenance, submitVMAction, uploadImageImportContent } from "./api";
 
 describe("mock image uploads", () => {
   let snapshot = structuredClone(mockState);
@@ -118,6 +118,25 @@ describe("mock image uploads", () => {
     expect(unpinned.status).toBe("succeeded");
     expect(vm.pinned).toBeNull();
     expect(vm.lease.state).toBe("effective");
+  });
+
+  it("filters held and unheld VMs without conflating the lease filter", async () => {
+    const held = await listVMs({ hold: "held" });
+    expect(held.items.map((vm) => vm.task_id)).toEqual(["task_aurora_02"]);
+    const unheld = await listVMs({ hold: "unheld" });
+    expect(unheld.items.some((vm) => vm.pinned)).toBe(false);
+    expect(unheld.items.length).toBe(mockState.vms.length - 1);
+  });
+
+  it("returns point-in-time VM observations without zero-filling missing metrics", async () => {
+    const active = await getVMObservation("task_example_01");
+    expect(active.observation_state).toBe("available");
+    expect(active.metrics.cpu_usage_percent.value).toBe(37.5);
+    expect(active.metrics.memory_used_bytes.value_bytes).not.toBeNull();
+    const failed = await getVMObservation("task_delta_04");
+    expect(failed.observation_state).toBe("failed");
+    expect(failed.safe_code).toBe("native_unavailable");
+    expect(failed.metrics.memory_used_bytes.value_bytes).toBeNull();
   });
 
   it("keeps default image references and selection version aligned", async () => {

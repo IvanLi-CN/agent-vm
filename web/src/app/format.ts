@@ -36,7 +36,7 @@ export function stateTone(state: ObservationState | string): "success" | "warnin
 export function stateLabel(state: string, locale: Locale): string {
   const labels: Record<string, [string, string]> = {
     available: ["可用", "Available"], stale: ["已过期", "Stale"], unverified: ["未验证", "Unverified"], missing: ["缺失", "Missing"], failed: ["失败", "Failed"],
-    active: ["运行中", "Active"], cached: ["已缓存", "Cached"], preparing: ["准备中", "Preparing"], closing: ["收尾中", "Closing"], deleting: ["删除中", "Deleting"], absent: ["不存在", "Absent"],
+    active: ["运行中", "Active"], cached: ["已缓存", "Cached"], preparing: ["准备中", "Preparing"], closing: ["收尾中", "Closing"], deleting: ["删除中", "Deleting"], absent: ["不存在", "Absent"], stopped: ["已停止", "Stopped"], transitional: ["过渡中", "Transitional"],
     effective: ["有效租约", "Effective lease"], expired: ["已过期租约", "Expired lease"], pinned: ["保留中", "Held"], ready: ["就绪", "Ready"], degraded: ["降级", "Degraded"], unavailable: ["不可用", "Unavailable"], unknown: ["未知", "Unknown"],
     passed: ["通过", "Passed"], retired: ["已退役", "Retired"], verifying: ["验证中", "Verifying"], running: ["运行中", "Running"], queued: ["排队中", "Queued"], reconciling: ["恢复核对", "Reconciling"], succeeded: ["已完成", "Succeeded"], outcome_unknown: ["结果未知", "Outcome unknown"], revoked: ["已撤销", "Revoked"],
   };

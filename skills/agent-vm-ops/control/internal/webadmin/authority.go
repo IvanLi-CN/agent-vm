@@ -141,6 +141,8 @@ func (authority *Authority) route(writer http.ResponseWriter, request *http.Requ
 		authority.getOverview(writer, request)
 	case request.Method == http.MethodGet && path == "/vms":
 		authority.listVMs(writer, request)
+	case request.Method == http.MethodGet && strings.HasPrefix(path, "/vms/") && strings.HasSuffix(path, "/observation"):
+		authority.getVMObservation(writer, request, strings.TrimSuffix(strings.TrimPrefix(path, "/vms/"), "/observation"))
 	case request.Method == http.MethodGet && strings.HasPrefix(path, "/vms/") && !strings.HasSuffix(path, "/actions") && !strings.HasSuffix(path, "/actions/preview"):
 		authority.getVM(writer, request, strings.TrimPrefix(path, "/vms/"))
 	case request.Method == http.MethodPost && strings.HasSuffix(path, "/actions/preview"):
@@ -522,7 +524,7 @@ func (authority *Authority) listVMs(writer http.ResponseWriter, request *http.Re
 	}
 	tasks, more, err := authority.Store.ListTasksPage(request.Context(), state.TaskPageFilter{
 		States: query["state"], SessionID: query.Get("session_id"), ImageFingerprint: query.Get("image_fingerprint"), Query: query.Get("q"),
-		LeaseState: query.Get("lease_state"), LeaseNow: authority.Clock().UTC().Format(time.RFC3339Nano), AfterTaskID: cursor, Limit: limit,
+		LeaseState: query.Get("lease_state"), Hold: query.Get("hold"), LeaseNow: authority.Clock().UTC().Format(time.RFC3339Nano), AfterTaskID: cursor, Limit: limit,
 	})
 	if err != nil {
 		writeProblem(writer, problemFromError(err, "internal", ""))
@@ -563,6 +565,36 @@ func (authority *Authority) getVM(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	value, err := authority.vmValue(request.Context(), task)
+	if err != nil {
+		writeProblem(writer, problemFromError(err, "internal", ""))
+		return
+	}
+	writeJSON(writer, http.StatusOK, value)
+}
+
+func (authority *Authority) getVMObservation(writer http.ResponseWriter, request *http.Request, taskID string) {
+	if err := rejectUnknownQueryKeys(request.URL.Query(), map[string]bool{}); err != nil {
+		writeProblem(writer, invalidRequest(err.Error()))
+		return
+	}
+	if !protocol.TaskIDPattern.MatchString(taskID) || len(taskID) > 128 {
+		writeProblem(writer, invalidRequest("task_id is invalid"))
+		return
+	}
+	task, err := authority.Store.GetTask(request.Context(), map[string]any{"task_id": taskID})
+	if err != nil {
+		writeProblem(writer, problemFromError(err, "internal", ""))
+		return
+	}
+	if task == nil {
+		writeProblem(writer, newAPIError("not_found", "the requested VM was not found", http.StatusNotFound, "request_validation", false, ""))
+		return
+	}
+	if authority.Lifecycle == nil {
+		writeProblem(writer, newAPIError("service_unavailable", "native observation is unavailable", http.StatusServiceUnavailable, "internal", true, ""))
+		return
+	}
+	value, err := authority.Lifecycle.ObserveVM(request.Context(), task.TaskID)
 	if err != nil {
 		writeProblem(writer, problemFromError(err, "internal", ""))
 		return
@@ -2162,7 +2194,7 @@ func pageKeyParts(value string) (string, string) {
 }
 
 func validateVMQuery(query url.Values) error {
-	if err := rejectUnknownQueryKeys(query, map[string]bool{"q": true, "session_id": true, "image_fingerprint": true, "state": true, "lease_state": true, "limit": true, "cursor": true}); err != nil {
+	if err := rejectUnknownQueryKeys(query, map[string]bool{"q": true, "session_id": true, "image_fingerprint": true, "state": true, "lease_state": true, "hold": true, "limit": true, "cursor": true}); err != nil {
 		return err
 	}
 	if len(query.Get("q")) > 200 {
@@ -2181,6 +2213,9 @@ func validateVMQuery(query url.Values) error {
 	}
 	if value := query.Get("lease_state"); value != "" && !containsString([]string{"effective", "expired", "absent", "unknown", "pinned"}, value) {
 		return errors.New("lease_state is invalid")
+	}
+	if value := query.Get("hold"); value != "" && !containsString([]string{"held", "unheld"}, value) {
+		return errors.New("hold is invalid")
 	}
 	return nil
 }

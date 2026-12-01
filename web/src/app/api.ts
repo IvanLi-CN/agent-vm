@@ -1,5 +1,5 @@
-import { emptyReferences, mockState } from "./mockData";
-import type { ActionPreview, AgentToken, AuditEvent, ImageImportRequest, ManagedImage, ManagedVM, ManagementSession, Operation, Overview, PublicStatus, SystemStatus, TokenCreateResult, TokenPage, TokenRevokePreview, TokenScope } from "./types";
+import { emptyReferences, mockState, observationForVM } from "./mockData";
+import type { ActionPreview, AgentToken, AuditEvent, ImageImportRequest, ManagedImage, ManagedVM, ManagementSession, Operation, Overview, PublicStatus, SystemStatus, TokenCreateResult, TokenPage, TokenRevokePreview, TokenScope, VMObservation } from "./types";
 import { optionalAuditReason } from "./validation";
 import { demoForcedOutcome, demoMutationError, emitDemoChange, getMockState, isDemoRuntime } from "../demo/runtime";
 
@@ -217,19 +217,27 @@ export async function getPublicStatus(): Promise<PublicStatus> {
   });
 }
 
-export async function listVMs(filters: { q?: string; state?: string; leaseState?: string; cursor?: string } = {}): Promise<{ items: ManagedVM[]; page: { limit: number; next_cursor: string | null } }> {
+export async function listVMs(filters: { q?: string; state?: string; leaseState?: string; hold?: string; cursor?: string } = {}): Promise<{ items: ManagedVM[]; page: { limit: number; next_cursor: string | null } }> {
   if (useRealApi) {
     const search = new URLSearchParams({ limit: "25" });
     if (filters.q) search.set("q", filters.q);
     if (filters.state && filters.state !== "all") search.set("state", filters.state);
     if (filters.leaseState && filters.leaseState !== "all") search.set("lease_state", filters.leaseState);
+    if (filters.hold && filters.hold !== "all") search.set("hold", filters.hold);
     if (filters.cursor) search.set("cursor", filters.cursor);
     return realRequest(`/vms?${search.toString()}`);
   }
   const normalized = filters.q?.toLowerCase() ?? "";
   const state = mockStateForRequest();
-  const items = state.vms.filter((vm) => (!normalized || `${vm.task_id} ${vm.session_id}`.toLowerCase().includes(normalized)) && (!filters.state || filters.state === "all" || vm.state === filters.state) && (!filters.leaseState || filters.leaseState === "all" || vm.lease.state === filters.leaseState));
+  const items = state.vms.filter((vm) => (!normalized || `${vm.task_id} ${vm.session_id}`.toLowerCase().includes(normalized)) && (!filters.state || filters.state === "all" || vm.state === filters.state) && (!filters.leaseState || filters.leaseState === "all" || vm.lease.state === filters.leaseState) && (!filters.hold || filters.hold === "all" || (filters.hold === "held") === Boolean(vm.pinned)));
   return delay({ items, page: { limit: 25, next_cursor: null } });
+}
+
+export async function getVMObservation(taskId: string): Promise<VMObservation> {
+  if (useRealApi) return realRequest<VMObservation>(`/vms/${encodeURIComponent(taskId)}/observation`);
+  const vm = mockStateForRequest().vms.find((candidate) => candidate.task_id === taskId);
+  if (!vm) throw new ManagementRequestError("not_found");
+  return delay(observationForVM(vm));
 }
 
 export async function getVM(taskId: string): Promise<ManagedVM> {
