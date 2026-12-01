@@ -1,0 +1,429 @@
+/* Prototype-only dark theme study. Remove with ThemeLab.tsx when the winning
+   palette is folded into app/styles.css. */
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --frame: #0e1112;
+  --surface: #15191a;
+  --raised: #1c2122;
+  --active: #232a2c;
+  --border: #2a3133;
+  --rule: #212729;
+  --control: #5a686c;
+  --text: #e6ebeb;
+  --muted: #a2abad;
+  --faint: #8b9598;
+  --primary: #e6ebeb;
+  --primary-foreground: #0f1314;
+  --primary-hover: #f3f7f7;
+  --accent: #5cb9ce;
+  --accent-soft: #122d33;
+  --accent-ink: #071316;
+  --hover: #1d2325;
+  --neutral-bg: #242a2c;
+  --positive: #6fd39c;
+  --positive-bg: #10261a;
+  --positive-ink: #a4efc2;
+  --positive-border: #24573a;
+  --negative: #f28782;
+  --negative-bg: #2a1516;
+  --negative-ink: #ffb4b0;
+  --negative-border: #5b2a2d;
+  --warning: #e9bd68;
+  --warning-bg: #262010;
+  --warning-ink: #f4d493;
+  --warning-border: #4e3f1b;
+  scrollbar-color: var(--control) var(--frame);
+}
+
+html[data-theme="dark"][data-theme-variant="b"] {
+  --frame: #081014;
+  --surface: #0f1a1f;
+  --raised: #16242a;
+  --active: #1c2e35;
+  --border: #253b42;
+  --rule: #1b2b31;
+  --control: #4a6f7b;
+  --text: #e1eef0;
+  --muted: #9fb2b6;
+  --faint: #879b9f;
+  --primary: #e1eef0;
+  --primary-foreground: #071216;
+  --primary-hover: #f2fbfc;
+  --accent: #72cfe2;
+  --accent-soft: #10333b;
+  --accent-ink: #051316;
+  --hover: #17272d;
+  --neutral-bg: #233238;
+}
+
+html[data-theme="dark"][data-theme-variant="c"] {
+  --frame: #17120d;
+  --surface: #211a13;
+  --raised: #2a2119;
+  --active: #33281e;
+  --border: #403428;
+  --rule: #33281e;
+  --control: #7a6a55;
+  --text: #f0e7da;
+  --muted: #b3a597;
+  --faint: #9d8f80;
+  --primary: #f0e7da;
+  --primary-foreground: #17120d;
+  --primary-hover: #fbf3e6;
+  --accent: #7cc9b6;
+  --accent-soft: #1a322b;
+  --accent-ink: #071613;
+  --hover: #2a2219;
+  --neutral-bg: #30281f;
+}
+
+/* Light-theme rules keep hardcoded light values; dark mode routes them through
+   the active palette instead. */
+html[data-theme="dark"] .nav-item:hover,
+html[data-theme="dark"] .resource-row:hover {
+  background: var(--hover);
+}
+
+html[data-theme="dark"] .loading-rows > span {
+  background: var(--raised);
+}
+
+html[data-theme="dark"] .row-callout-danger {
+  border-color: var(--negative-border);
+}
+
+html[data-theme="dark"] .dialog-backdrop,
+html[data-theme="dark"] .mobile-menu-backdrop,
+html[data-theme="dark"] .demo-inspector-backdrop {
+  background: rgba(0, 0, 0, .6);
+}
+
+html[data-theme="dark"] .action-dialog,
+html[data-theme="dark"] .auth-page-card,
+html[data-theme="dark"] .demo-boot-error > div {
+  box-shadow: 0 20px 48px rgba(0, 0, 0, .55);
+}
+
+html[data-theme="dark"] .demo-inspector {
+  background: color-mix(in srgb, var(--surface) 97%, transparent);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .55);
+}
+
+html[data-theme="dark"] .demo-runtime--right .demo-inspector,
+html[data-theme="dark"] .demo-runtime--left .demo-inspector {
+  background: var(--surface);
+  box-shadow: none;
+}
+
+html[data-theme="dark"] .demo-bubble {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+}
+
+html[data-theme="dark"] .mobile-menu {
+  box-shadow: 12px 0 32px rgba(0, 0, 0, .5);
+}
+
+html[data-theme="dark"] .brand-mark,
+html[data-theme="dark"] .auth-page-brand-mark,
+html[data-theme="dark"] .auth-page-signal,
+html[data-theme="dark"] .auth-page-signal-code {
+  color: var(--accent-ink);
+}
+
+html[data-theme="dark"] .auth-page-signal-line {
+  background: color-mix(in srgb, var(--accent-ink) 60%, transparent);
+}
+
+html[data-theme="dark"] .ui-button-primary {
+  color: var(--primary-foreground) !important;
+}
+
+html[data-theme="dark"] .ui-button-primary:hover {
+  color: var(--primary-foreground);
+  background: var(--primary-hover);
+  border-color: var(--primary);
+}
+
+html[data-theme="dark"] .ui-button-secondary {
+  border-color: var(--border);
+}
+
+html[data-theme="dark"] .ui-button-secondary:hover,
+html[data-theme="dark"] .ui-button-danger:hover {
+  border-color: var(--control);
+}
+
+html[data-theme="dark"] .ui-button-danger {
+  border-color: var(--negative-border);
+}
+
+html[data-theme="dark"] [data-slot="tooltip-content"] {
+  color: var(--primary-foreground);
+}
+
+html[data-theme="dark"] [data-slot="select-content"],
+html[data-theme="dark"] [data-slot="dropdown-menu-content"],
+html[data-theme="dark"] [data-slot="context-menu-content"] {
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .55);
+}
+
+.theme-lab {
+  position: fixed;
+  z-index: 40;
+  bottom: 18px;
+  left: 50%;
+  display: flex;
+  width: min(860px, calc(100vw - 32px));
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 44%, var(--border));
+  border-radius: 12px;
+  box-shadow: 0 16px 44px rgba(19, 20, 22, .18);
+  backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+  font-size: 12px;
+}
+
+html[data-theme="dark"] .theme-lab {
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .55);
+}
+
+.theme-lab-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.theme-lab-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: .08em;
+}
+
+.theme-lab-title svg {
+  width: 14px;
+  height: 14px;
+}
+
+.theme-lab-title em {
+  padding: 1px 5px;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  border-radius: 3px;
+  font-family: var(--font);
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 0;
+}
+
+.theme-lab-state {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.theme-lab-collapse {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+.theme-lab-collapse:hover {
+  color: var(--text);
+  background: var(--raised);
+  border-color: var(--border);
+}
+
+.theme-lab-collapse svg {
+  width: 15px;
+  height: 15px;
+}
+
+.theme-lab-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.theme-lab-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.theme-lab-label {
+  padding: 0 7px 0 4px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.theme-lab-group button {
+  display: inline-flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.theme-lab-group button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.theme-lab-group button:hover {
+  color: var(--text);
+  background: var(--active);
+}
+
+.theme-lab-group button.is-selected {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--control);
+}
+
+.theme-lab-group button.is-selected svg {
+  color: var(--accent);
+}
+
+.theme-lab-dots {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.theme-lab-dots i {
+  width: 7px;
+  height: 7px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-radius: 50%;
+}
+
+.theme-lab-tokenline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.theme-lab-tokenline span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.theme-lab-tokenline i {
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.theme-lab-tokenline code {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.theme-lab-hint {
+  margin-left: auto;
+}
+
+.theme-lab-fab {
+  position: fixed;
+  z-index: 40;
+  bottom: 18px;
+  left: 50%;
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px dashed color-mix(in srgb, var(--accent) 44%, var(--border));
+  border-radius: 999px;
+  box-shadow: 0 12px 32px rgba(19, 20, 22, .18);
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+html[data-theme="dark"] .theme-lab-fab {
+  box-shadow: 0 14px 38px rgba(0, 0, 0, .55);
+}
+
+.theme-lab-fab svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+@media (max-width: 720px) {
+  .theme-lab {
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    gap: 6px;
+    padding: 10px;
+    transform: none;
+  }
+
+  .theme-lab-controls {
+    gap: 6px;
+  }
+
+  .theme-lab-state {
+    display: none;
+  }
+
+  .theme-lab-group {
+    width: 100%;
+  }
+
+  .theme-lab-label {
+    display: none;
+  }
+
+  .theme-lab-group button {
+    min-height: 38px;
+    flex: 1;
+  }
+
+  .theme-lab-tokenline {
+    display: none;
+  }
+
+  .theme-lab-fab {
+    bottom: 8px;
+  }
+}
