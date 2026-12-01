@@ -65,13 +65,18 @@ VALUES(?, 'vm_action', 'vm', 'target', 'operator', 'reason', 'completed', ?, '{}
 
 func seedManagementAudit(t *testing.T, store *Store, id, operationID, occurredAt string) {
 	t.Helper()
+	seedManagementAuditAction(t, store, id, operationID, "vm_action", occurredAt)
+}
+
+func seedManagementAuditAction(t *testing.T, store *Store, id, operationID, action, occurredAt string) {
+	t.Helper()
 	var operationArg any
 	if operationID != "" {
 		operationArg = operationID
 	}
 	if err := store.withWrite(context.Background(), func(tx *Tx) error {
 		_, err := tx.exec(`INSERT INTO management_audit(event_id, operation_id, action, actor, reason, target_json, outcome, phase, detail_json, occurred_at)
-VALUES(?, ?, 'vm_action', 'operator', 'reason', '{}', 'succeeded', 'completed', NULL, ?)`, id, operationArg, occurredAt)
+VALUES(?, ?, ?, 'operator', 'reason', '{}', 'succeeded', 'completed', NULL, ?)`, id, operationArg, action, occurredAt)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -233,10 +238,14 @@ func TestRecycleFinishedHistoryRecyclesTerminalManagementRows(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	retention := 30 * 24 * time.Hour
 	old := now.Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
-	for _, status := range []string{"succeeded", "failed", "outcome_unknown"} {
+	for _, status := range []string{"succeeded", "failed"} {
 		seedManagementOperation(t, store, "terminal-"+status, status, old)
 		seedManagementAudit(t, store, "audit-"+status, "terminal-"+status, old)
 	}
+	// A finalized-but-unreconciled native effect is an input to the migration
+	// gate, so it and its audit trail are retained rather than aged out.
+	seedManagementOperation(t, store, "terminal-outcome_unknown", "outcome_unknown", old)
+	seedManagementAudit(t, store, "audit-outcome_unknown", "terminal-outcome_unknown", old)
 	for _, status := range []string{"awaiting_upload", "queued", "running", "reconciling"} {
 		seedManagementOperation(t, store, "live-"+status, status, old)
 		seedManagementAudit(t, store, "audit-"+status, "live-"+status, old)
@@ -244,16 +253,54 @@ func TestRecycleFinishedHistoryRecyclesTerminalManagementRows(t *testing.T) {
 	seedOperation(t, store, "unknown-pending", "s-unknown-pending", old, map[string]any{"outcome": "pending"})
 	seedAudit(t, store, old, map[string]any{"phase": "dispatch"})
 	seedAudit(t, store, old, map[string]any{"phase": "native-worker-quiescence", "operation_id": "unknown-pending"})
+	// The revocation proof behind agent_tokens.revoked_at lives in this table
+	// and must outlive every retention window.
+	seedManagementAuditAction(t, store, "audit-token-revoke", "terminal-succeeded", "token_revoke", old)
+	// Rows inside the window must survive whatever the table is.
+	fresh := now.Add(-time.Hour).Format(time.RFC3339Nano)
+	seedAudit(t, store, fresh, map[string]any{"phase": "dispatch", "run": "fresh"})
+	seedManagementOperation(t, store, "fresh-succeeded", "succeeded", fresh)
+	seedManagementAudit(t, store, "audit-fresh", "fresh-succeeded", fresh)
 
 	recycled, err := store.RecycleFinishedHistory(context.Background(), now, retention, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recycled.ManagementOperations != 3 || recycled.ManagementAudit != 3 {
-		t.Fatalf("recycled management rows = %+v, want 3 operations and 3 audit events", recycled)
+	if recycled.ManagementOperations != 2 || recycled.ManagementAudit != 2 {
+		t.Fatalf("recycled management rows = %+v, want 2 operations and 2 audit events", recycled)
 	}
 	if recycled.Audit != 1 {
 		t.Fatalf("recycled audit rows = %d, want 1; recovery evidence for a pending operation must survive", recycled.Audit)
+	}
+	if operation, err := store.GetManagementOperation(context.Background(), "fresh-succeeded"); err != nil || operation == nil {
+		t.Fatalf("terminal management operation inside the window was recycled: %#v %v", operation, err)
+	}
+	var revocations, freshAudit int
+	if err := store.withRead(context.Background(), func(conn *sql.Conn) error {
+		if err := conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM management_audit WHERE event_id = 'audit-token-revoke'").Scan(&revocations); err != nil {
+			return err
+		}
+		return conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM management_audit WHERE event_id = 'audit-fresh'").Scan(&freshAudit)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if revocations != 1 {
+		t.Fatal("token_revoke evidence was recycled; agent_tokens.revoked_at loses its durable proof")
+	}
+	if operation, err := store.GetManagementOperation(context.Background(), "terminal-outcome_unknown"); err != nil || operation == nil {
+		t.Fatalf("unreconciled native effect was aged out, clearing the migration blocker: %#v %v", operation, err)
+	}
+	var unknownAudit int
+	if err := store.withRead(context.Background(), func(conn *sql.Conn) error {
+		return conn.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM management_audit WHERE event_id = 'audit-outcome_unknown'").Scan(&unknownAudit)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unknownAudit != 1 {
+		t.Fatal("audit trail of an unreconciled native effect was recycled")
+	}
+	if freshAudit != 1 {
+		t.Fatal("management audit inside the retention window was recycled")
 	}
 	for _, status := range []string{"awaiting_upload", "queued", "running", "reconciling"} {
 		operation, err := store.GetManagementOperation(context.Background(), "live-"+status)
@@ -261,7 +308,7 @@ func TestRecycleFinishedHistoryRecyclesTerminalManagementRows(t *testing.T) {
 			t.Fatalf("live management operation %s was recycled: %v", status, err)
 		}
 	}
-	for _, status := range []string{"succeeded", "failed", "outcome_unknown"} {
+	for _, status := range []string{"succeeded", "failed"} {
 		operation, err := store.GetManagementOperation(context.Background(), "terminal-"+status)
 		if err != nil || operation != nil {
 			t.Fatalf("terminal management operation %s survived: %#v %v", status, operation, err)
@@ -317,5 +364,53 @@ func TestRecycleFinishedHistoryAdvancesPastProtectedPages(t *testing.T) {
 	counts := historyCounts(t, store)
 	if counts.Operations != protectedRows {
 		t.Fatalf("operations remaining = %d, want the %d pending rows", counts.Operations, protectedRows)
+	}
+}
+
+// TestRecycleFinishedHistoryKeepsCursorOutOfStateEpoch pins the difference
+// between business state and scheduler bookkeeping: advancing the scan window
+// over protected rows must not look like a concurrent durable change, while a
+// page that deletes rows must.
+func TestRecycleFinishedHistoryKeepsCursorOutOfStateEpoch(t *testing.T) {
+	store := openRetentionStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := 30 * 24 * time.Hour
+	old := now.Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+	// One full page of protected rows: the scan advances, nothing is deleted.
+	for index := range 200 {
+		suffix := fmt.Sprintf("%04d", index)
+		seedOperation(t, store, "protected-"+suffix, "protected-session-"+suffix, old, map[string]any{"outcome": "pending"})
+	}
+	before, err := store.StateEpoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recycled, err := store.RecycleFinishedHistory(ctx, now, retention, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recycled.Operations != 0 || !recycled.More {
+		t.Fatalf("expected a cursor-only page, got %+v", recycled)
+	}
+	after, err := store.StateEpoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("a scan that deleted nothing advanced state_epoch: %q -> %q", before, after)
+	}
+
+	// A page that deletes rows is a durable business change.
+	seedOperation(t, store, "finished", "finished-session", old, map[string]any{"outcome": "success"})
+	if _, err := store.RecycleFinishedHistory(ctx, now, retention, 0); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := store.StateEpoch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted == after {
+		t.Fatal("a page that deleted a finished operation left state_epoch unchanged")
 	}
 }

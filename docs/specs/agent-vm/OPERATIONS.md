@@ -73,29 +73,48 @@ Backup 必须记录不早于最后可信提交的 coverage boundary；
 清理后仍无空间时，拒绝需要新恢复点的部署操作或状态迁移，保留受保护材料和当前槽的服务。
 
 该上限还要求状态数据库自身有界。
-`operations`、`audit`、`management_operations` 和 `management_audit` 中已完成且不再被恢复流程引用的历史记录，按 `state_history_retention_seconds`（默认三十天）回收；
-回收由持有 controller 租约的槽位在 age-GC 维护车道内执行：每轮最多推进八页，每页对每张表最多删除 128 行，游标随后续运行推进。
-一轮把积压排空后至少等一小时再启动下一轮；未排空则在下一次 age-GC tick 继续。
-因此单次写事务有界；每轮最多推进 1024 行/表，实际速度还受 2 秒维护预算约束，预算耗尽时按已提交的游标在下一个 age-GC tick 继续，不会重复扫描已越过的受保护行。
-需要长期保留的审计必须先归档到状态库之外，不能通过放大备份预算解决。
+`operations`、`audit`、`management_operations` 和 `management_audit` 中已完成且不再被恢复流程引用的历史记录，按 `state_history_retention_seconds`（默认三十天）回收。
+
+回收由持有 controller 租约的槽位在 age-GC 维护车道内执行，最多每小时一轮，每轮最多八页，每页对每张表最多删除 128 行。
+该车道为回收划出 2 秒车道预算中的 500 ms 切片；切片耗尽时按已提交的游标在下一轮继续，不会重复扫描已越过的受保护行。
+有界的是每页变更的行数，不是事务成本：rqlite 后端每次写事务都会对整套镜像做前后快照，保护集合查询也随状态规模增长。
 
 是否可回收按记录语义判定，不只看年龄：
 
 - `operations` 中 `success` 以及不携带 `operation_outcome_unknown` 的 `error` 属于终态，可回收；`pending` 永不回收。
 - 携带 `operation_outcome_unknown` 的 `operations` 记录在获得 `admin-reconcile-history` 的 `_historical_reconciled` 标记之前不可回收，因为启动准入、SQLite 迁移闸门和 deployd 静止检查都以它作为未决输入；标记之后按普通终态处理。
 - `operations` 中仍被同一 session 的更早 `pending` 记录当作后继承见证的 `success` 记录不可回收；删除见证会让该 pending 记录永久无法收敛。
-- `audit` 中指向未决 `operations` 记录（`pending` 或未标记 unknown）的事件不可回收。
-- `management_operations` 中 `succeeded`、`failed`、`outcome_unknown` 属于终态，可回收；`awaiting_upload`、`queued`、`running`、`reconciling` 不可回收。
-  `outcome_unknown` 是终态而不是未决状态：`UpdateManagementOperation` 与 `FinishManagementOperation` 都拒绝再修改它，`PendingManagementOperations` 只查询 `running` 与 `reconciling`，它既不阻塞准入也不阻塞发布 drain。
-  回收后，依赖它的 SQLite→rqlite 迁移闸门不再永久阻塞；这类记录的原生效果证据最多保留一个保留期。
-- `management_audit` 中指向活动 `management_operations` 的事件不可回收。
-- 当前 lease、generation、Token 撤销和恢复所需审计不属于上述四张表的回收范围。
+- `audit` 中指向未决 `operations` 记录（`pending` 或未标记 unknown）的事件不可回收。引用位置是 `detail_json` 的 `$.operation_id` 或 `$.detail.operation_id`；dispatch 审计记录也会写入 `$.operation_id`。
+- `management_operations` 中 `succeeded`、`failed` 可回收；`awaiting_upload`、`queued`、`running`、`reconciling`、`outcome_unknown` 不可回收。
+- `management_audit` 中指向上述保留状态的 `management_operations` 事件不可回收；`action = 'token_revoke'` 的事件永不回收，因为它是 `agent_tokens.revoked_at` 的唯一持久证明。
+- 当前 lease、generation 和恢复所需审计不属于上述四张表的回收范围。
 
-审计摘要是保留窗口内的计数，不是全生命周期累计。
+### `management_operations.outcome_unknown` 的裁决
 
-`oidc_transactions`、`management_confirmations` 和 `agent_tokens` 不在本回收范围内。
-前两张表目前只有使用时的过期检查，没有行回收；`agent_tokens` 的撤销记录按上条要求保留。
-因此这三张表仍无界，1 GiB 前提只在上述四张表上成立；需要严格的总容量上限时，先为这三张表定义各自的保留语义，而不是放宽恢复材料预算。
+`outcome_unknown` 是终态：`UpdateManagementOperation` 与 `FinishManagementOperation` 都拒绝再修改它，`PendingManagementOperations` 只查询 `running` 与 `reconciling`，它不阻塞准入，也不阻塞发布 drain。
+但它**不回收**。
+
+理由是它断言「原生效果可能已经发生」且没有证据说明没有发生：rqlite 迁移闸门 `countMigrationBlockingOperations` 把该状态计入阻塞条件，而代码中没有任何路径会把它转出该状态。
+按年龄删除会静默解除一个从未被人验证过的迁移阻塞，并永久销毁 `result_json`/`error_json` 证据。
+因此这里采用与 journal 侧 `operation_outcome_unknown` 相同的保守选择：保留到有人显式对账。
+代价是这类记录会持续占用空间；它们应当极少出现，并且当前没有对应的对账命令，这是一个已知缺口，不是有界性保证的一部分。
+
+### 回收的可观测性
+
+每轮删除行数大于零时输出一条 `state history retention sweep removed finished rows`，带四张表的计数与 `caught_up`；失败时输出 `state history retention sweep failed`。
+静默只表示该轮没有删除任何行，不表示回收健康；游标位于 `meta.history_recycle_cursor`，其推进说明扫描正在进行。
+
+### 回收的代价
+
+- 审计摘要（`AuditSummary`）是保留窗口内的计数，不是全生命周期累计。
+- `operation_id` 的幂等重放只在保留期内有效；超过保留期后，同一 `operation_id` 的请求会被当作新操作并重新执行 native effect，控制面不再返回原结果。
+
+### 仍然无界的表
+
+`oidc_transactions`、`oidc_transaction_return_paths`、`management_confirmations` 和 `agent_tokens` 不在本回收范围内。
+前两张表只有使用时的过期检查，没有行回收，被放弃的登录会同时泄漏两行；`agent_tokens` 的撤销记录按上文要求保留。
+因此状态数据库整体仍没有容量上限，本回收只保证「已完成、未被保护、且超过保留期的行」不再累积；ADR 0044 的 1 GiB 前提并未因此对整库成立。
+需要严格的总容量上限时，先为这些表定义各自的保留语义，而不是放宽恢复材料预算。
 
 删除迁移源 SQLite snapshot 前，必须已完成迁移事务、通过 rqlite 导入验证且七天保留期已到；
 Deployd 只删除明确匹配 `migration-*.sqlite3` 的普通文件，不执行目录级清理。

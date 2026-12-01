@@ -568,15 +568,20 @@ func (s *Service) sweepExpiredBrowserSessions(ctx context.Context, now time.Time
 	}
 }
 
-// historyRecyclePages bounds how many bounded pages one hourly sweep may walk.
-// Each page is its own transaction, so the write transaction stays small while
-// an existing backlog still drains in days instead of months.
+// historyRecyclePages bounds how many pages one sweep walks. Each page is its
+// own transaction, so no single write scales with the retained history.
 const historyRecyclePages = 8
 
 // recycleFinishedHistory removes terminal journal and audit rows that are
 // older than state_history_retention_seconds. It runs at most hourly from the
-// controller-owning slot and deletes whole pages until the backlog is gone,
-// the page budget is spent, or the maintenance deadline fires.
+// controller-owning slot and walks up to historyRecyclePages pages, stopping
+// early once the scan catches up with the end of the tables.
+//
+// More reports whether the scan reached the end of each table, not whether any
+// row was deleted, so a table holding more rows than one page never reports a
+// quiet round. The throttle therefore arms on every error-free sweep rather
+// than on a "fully drained" sweep, which a deployment of any size would never
+// reach.
 func (s *Service) recycleFinishedHistory(ctx context.Context, now time.Time) {
 	if !s.historySweptAt.IsZero() && now.Sub(s.historySweptAt) < time.Hour {
 		return
@@ -586,7 +591,7 @@ func (s *Service) recycleFinishedHistory(ctx context.Context, now time.Time) {
 		return
 	}
 	total := state.HistoryRecycled{}
-	completed := false
+	caughtUp := false
 	for page := 0; page < historyRecyclePages; page++ {
 		recycled, err := s.Store.RecycleFinishedHistory(ctx, now, retention, 0)
 		if err != nil {
@@ -598,23 +603,19 @@ func (s *Service) recycleFinishedHistory(ctx context.Context, now time.Time) {
 		total.ManagementOperations += recycled.ManagementOperations
 		total.ManagementAudit += recycled.ManagementAudit
 		if !recycled.More {
-			completed = true
+			caughtUp = true
 			break
 		}
 		if ctx.Err() != nil {
 			break
 		}
 	}
-	// A page budget exhausted before the backlog drained must retry on the next
-	// tick, not an hour later.
-	if completed {
-		s.historySweptAt = now
-	}
+	s.historySweptAt = now
 	if total.Total() > 0 {
 		slog.Info("state history retention sweep removed finished rows",
 			"operations", total.Operations, "audit", total.Audit,
 			"management_operations", total.ManagementOperations, "management_audit", total.ManagementAudit,
-			"complete", completed)
+			"caught_up", caughtUp)
 	}
 }
 

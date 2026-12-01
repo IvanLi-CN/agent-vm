@@ -183,6 +183,9 @@ func TestAgeGCMaintenanceDrainsBacklogAcrossBoundedPasses(t *testing.T) {
 	remaining := backlog
 	for pass := 1; pass <= 40 && remaining > 0; pass++ {
 		before := remaining
+		// A sweep runs at most once an hour, so each simulated pass advances
+		// the clock past the throttle window.
+		f.now = f.now.Add(time.Hour + time.Second)
 		if err := f.service.RunMaintenance(ctx, maintenanceAgeGCLane); err != nil {
 			t.Fatal(err)
 		}

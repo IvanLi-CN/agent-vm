@@ -23,9 +23,13 @@ const (
 	historyRecycleMaxPage  = 1024
 )
 
-// managementLiveStates are the management statuses that still describe work in
-// progress. They are never recycled, and their audit events are kept with them.
-const managementLiveStates = `('awaiting_upload', 'queued', 'running', 'reconciling')`
+// managementRetainedStates are the management statuses whose rows are never
+// recycled. `outcome_unknown` is retained because it is the only durable proof
+// that a native effect may have happened: the SQLite→rqlite migration gate
+// counts it as a blocker, and no code path resolves it, so deleting it by age
+// would silently admit a migration nobody verified. Its audit events are kept
+// with the row.
+const managementRetainedStates = `('awaiting_upload', 'queued', 'running', 'reconciling', 'outcome_unknown')`
 
 // historyRecycleCursor is one rowid per table. Zero restarts that table from
 // its first row on the next run.
@@ -108,7 +112,10 @@ func (s *Store) RecycleFinishedHistory(ctx context.Context, now time.Time, reten
 		if err != nil {
 			return err
 		}
-		_, err = tx.exec("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", historyRecycleCursorKey, string(raw))
+		// The cursor is scheduler bookkeeping, not business state: a round that
+		// only moved the scan window must not advance state_epoch, or every
+		// observation spanning that round would report a concurrent change.
+		_, err = tx.execBookkeeping("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", historyRecycleCursorKey, string(raw))
 		return err
 	})
 	if err != nil {
@@ -133,10 +140,12 @@ func readHistoryRecycleCursor(ctx context.Context, tx *Tx) (historyRecycleCursor
 		return cursor, err
 	}
 	if err := json.Unmarshal([]byte(raw), &cursor); err != nil {
-		return historyRecycleCursor{}, err
+		// A corrupt cursor must not wedge the sweep: restarting the scan from
+		// the first row is always correct, only slower.
+		return historyRecycleCursor{}, nil
 	}
 	if cursor.Operations < 0 || cursor.Audit < 0 || cursor.ManagementOperations < 0 || cursor.ManagementAudit < 0 {
-		return historyRecycleCursor{}, errors.New("history recycle cursor is invalid")
+		return historyRecycleCursor{}, nil
 	}
 	return cursor, nil
 }
@@ -383,7 +392,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementOperations, limit+1)
 		candidates = candidates[:limit]
 	}
 	for _, row := range candidates {
-		if !managementTerminal(row.status) || row.updatedAt.IsZero() || !row.updatedAt.Before(cutoff) {
+		if !managementRecyclable(row.status) || row.updatedAt.IsZero() || !row.updatedAt.Before(cutoff) {
 			continue
 		}
 		if _, err := tx.exec("DELETE FROM management_operations WHERE operation_id = ?", row.operation); err != nil {
@@ -398,12 +407,14 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementOperations, limit+1)
 	return more, nil
 }
 
-// managementTerminal reports whether a management status can no longer change.
-// It mirrors the check that UpdateManagementOperation and
-// FinishManagementOperation use to refuse further modification.
-func managementTerminal(status string) bool {
+// managementRecyclable reports whether a finished management operation is safe
+// to delete. `outcome_unknown` is finalized — UpdateManagementOperation and
+// FinishManagementOperation both refuse it — but it is deliberately excluded:
+// it asserts that a native effect may have occurred and is an input to the
+// migration gate, so it stays until an operator reconciles it.
+func managementRecyclable(status string) bool {
 	switch status {
-	case "succeeded", "failed", "outcome_unknown":
+	case "succeeded", "failed":
 		return true
 	default:
 		return false
@@ -447,7 +458,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 	if more {
 		candidates = candidates[:limit]
 	}
-	live, err := liveManagementOperationIDs(ctx, tx)
+	retained, err := retainedManagementOperationIDs(ctx, tx)
 	if err != nil {
 		return false, err
 	}
@@ -455,7 +466,7 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 		if row.occurredAt.IsZero() || !row.occurredAt.Before(cutoff) {
 			continue
 		}
-		if row.operation != "" && live[row.operation] {
+		if row.operation != "" && retained[row.operation] {
 			continue
 		}
 		// The revocation audit is the durable proof behind agent_tokens.
@@ -475,8 +486,8 @@ WHERE rowid > ? ORDER BY rowid LIMIT ?`, cursor.ManagementAudit, limit+1)
 	return more, nil
 }
 
-func liveManagementOperationIDs(ctx context.Context, tx *Tx) (map[string]bool, error) {
-	rows, err := tx.conn.QueryContext(ctx, "SELECT operation_id FROM management_operations WHERE status IN "+managementLiveStates)
+func retainedManagementOperationIDs(ctx context.Context, tx *Tx) (map[string]bool, error) {
+	rows, err := tx.conn.QueryContext(ctx, "SELECT operation_id FROM management_operations WHERE status IN "+managementRetainedStates)
 	if err != nil {
 		return nil, err
 	}
