@@ -278,3 +278,44 @@ func TestRecycleFinishedHistoryRejectsMissingBoundary(t *testing.T) {
 		t.Fatal("zero retention window was accepted")
 	}
 }
+
+// TestRecycleFinishedHistoryAdvancesPastProtectedPages pins the reason the
+// cursor exists. A page made entirely of protected rows deletes nothing, so a
+// scan that restarts from the first row every call would never reach the
+// recyclable rows behind it.
+func TestRecycleFinishedHistoryAdvancesPastProtectedPages(t *testing.T) {
+	store := openRetentionStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	retention := 30 * 24 * time.Hour
+	old := now.Add(-60 * 24 * time.Hour).Format(time.RFC3339Nano)
+	const protectedRows = 300
+	const recyclableRows = 100
+	for index := range protectedRows {
+		suffix := fmt.Sprintf("%04d", index)
+		seedOperation(t, store, "protected-"+suffix, "protected-session-"+suffix, old, map[string]any{"outcome": "pending"})
+	}
+	for index := range recyclableRows {
+		suffix := fmt.Sprintf("%04d", index)
+		seedOperation(t, store, "finished-"+suffix, "finished-session-"+suffix, old, map[string]any{"outcome": "success"})
+	}
+
+	drained := 0
+	for round := 0; round < 20 && drained < recyclableRows; round++ {
+		recycled, err := store.RecycleFinishedHistory(ctx, now, retention, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drained += int(recycled.Operations)
+		if recycled.Total() == 0 && !recycled.More {
+			break
+		}
+	}
+	if drained != recyclableRows {
+		t.Fatalf("drained %d of %d rows behind %d protected rows; the cursor did not advance past a fully protected page", drained, recyclableRows, protectedRows)
+	}
+	counts := historyCounts(t, store)
+	if counts.Operations != protectedRows {
+		t.Fatalf("operations remaining = %d, want the %d pending rows", counts.Operations, protectedRows)
+	}
+}

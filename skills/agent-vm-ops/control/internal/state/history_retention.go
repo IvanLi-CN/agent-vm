@@ -15,11 +15,11 @@ import (
 const historyRecycleCursorKey = "history_recycle_cursor"
 
 const (
-	// historyRecyclePageSize bounds how many rows of each history table one
+	// HistoryRecyclePageSize bounds how many rows of each history table one
 	// recycling transaction examines. The bound matters because every write
 	// transaction snapshots the whole mirror and the statement batch scales
 	// with the number of changed rows.
-	historyRecyclePageSize = 128
+	HistoryRecyclePageSize = 128
 	historyRecycleMaxPage  = 1024
 )
 
@@ -73,7 +73,7 @@ func (s *Store) RecycleFinishedHistory(ctx context.Context, now time.Time, reten
 		return HistoryRecycled{}, errors.New("history retention boundary is required")
 	}
 	if limit <= 0 || limit > historyRecycleMaxPage {
-		limit = historyRecyclePageSize
+		limit = HistoryRecyclePageSize
 	}
 	cutoff := now.UTC().Add(-retention)
 	var result HistoryRecycled
