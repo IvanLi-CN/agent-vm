@@ -4,7 +4,7 @@ architecture: amd64
 apt_lock_sha256: 106d973c14679aacbd37d53221c9564887b3206cb60a0b3a17de4152047d53f2
 base:
   source: images:ubuntu/noble
-  fingerprint: 3b268bcebcc55cbad43a4c07d097f9b1abbe1381c451fb643e9874782d434ff1
+  fingerprint: 5f2d8adb89d1a9ad6e2c5519312dfcd4e3c49bc5790e0b23067ae267b6d0ab24
   require_fingerprint: true
 versions:
   bun: "1.4.4"
