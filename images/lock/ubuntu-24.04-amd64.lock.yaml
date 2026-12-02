@@ -33,7 +33,7 @@ downloads:
     sha256: 810b8348f0a40f9116c202093fae007ebeabf67699bf34d81ee7e272289e085a
 profiles:
   base:
-    packages: [busybox-static, openssh-server, systemd, systemd-sysv, sudo, ca-certificates, curl, wget, git, rsync, python3, python3-venv, jq, unzip, zip, tar, gzip, xz-utils, build-essential, pkg-config, cloud-guest-utils, e2fsprogs, xfsprogs, util-linux, iproute2, iputils-ping, procps, net-tools, lsof, ca-certificates, postgresql-client-16, mysql-client]
+    packages: [busybox-static, openssh-server, systemd, systemd-sysv, sudo, ca-certificates, curl, wget, git, rsync, python3, python3-venv, jq, unzip, zip, tar, gzip, xz-utils, build-essential, pkg-config, cloud-guest-utils, e2fsprogs, xfsprogs, util-linux, iproute2, iputils-ping, procps, net-tools, lsof, gnupg, postgresql-client-16, mysql-client]
   rust: []
   java: []
   go: []
