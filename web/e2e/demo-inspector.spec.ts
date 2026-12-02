@@ -9,7 +9,7 @@ test("uses root routes for navigation, refresh, history and share links", async 
   await page.goto("/?demo=normal&d_persona=admin&d_network=online&d_data=full");
   const routes = [["VMs", "vms"], ["Images", "images"], ["Operations & Audit", "operations"], ["System", "system"], ["Overview", "overview"]] as const;
   for (const [name, route] of routes) {
-    await page.getByRole("button", { name, exact: true }).click();
+    await page.locator(".primary-nav").getByRole("button", { name, exact: true }).click();
     expect(new URL(page.url()).pathname).toBe(route === "overview" ? "/" : `/${route}`);
     await expect(page.getByTestId(`${route}-page`)).toBeVisible();
     await page.reload();
@@ -19,7 +19,7 @@ test("uses root routes for navigation, refresh, history and share links", async 
   await expect(page.getByTestId("system-page")).toBeVisible();
   await page.goForward();
   await expect(page.getByTestId("overview-page")).toBeVisible();
-  await page.getByRole("button", { name: "Images", exact: true }).click();
+  await page.locator(".primary-nav").getByRole("button", { name: "Images", exact: true }).click();
   await page.getByRole("button", { name: "Copy share link" }).click();
   const shared = await page.evaluate(() => sessionStorage.getItem("test-share"));
   expect(shared).not.toBeNull();
@@ -151,7 +151,7 @@ test("keeps the demo isolated while a scenario and simulated action change", asy
   await sceneSelect.click();
   await expect(page.getByRole("option", { name: "Capacity or data fault" })).toBeVisible();
   await page.getByRole("option", { name: "Capacity or data fault" }).click();
-  await page.getByRole("button", { name: "VMs" }).click();
+  await page.locator(".primary-nav").getByRole("button", { name: "VMs" }).click();
   await expect(page).toHaveURL(/\/vms\?demo=capacity/);
   await expect(page.getByTestId("vms-page")).toBeVisible();
   await page.getByRole("tab", { name: "Actions" }).click();
@@ -160,7 +160,7 @@ test("keeps the demo isolated while a scenario and simulated action change", asy
   await page.getByRole("textbox", { name: "Reason" }).fill("Exercise the safe simulated mutation path");
   await page.getByRole("button", { name: "Confirm and submit" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await page.getByRole("button", { name: "Operations & Audit" }).click();
+  await page.locator(".primary-nav").getByRole("button", { name: "Operations & Audit" }).click();
   await expect(page.getByTestId("operations-page")).toBeVisible();
   await page.getByRole("tab", { name: "Audit records" }).click();
   await expect(page.getByText("Exercise the safe simulated mutation path")).toBeVisible();
@@ -193,9 +193,9 @@ test("supports a mobile inspector drawer and fail-closed bootstrap", async ({ pa
 
 test("covers route pages, denied reads, keyboard controls and clipboard failure", async ({ page }) => {
   await page.goto("?demo=normal");
-  await page.getByRole("button", { name: "Images" }).click();
+  await page.locator(".primary-nav").getByRole("button", { name: "Images" }).click();
   await expect(page.getByTestId("images-page")).toBeVisible();
-  await page.getByRole("button", { name: "System" }).click();
+  await page.locator(".primary-nav").getByRole("button", { name: "System" }).click();
   await expect(page.getByTestId("system-page")).toBeVisible();
   await page.getByRole("button", { name: "Inspector position" }).focus();
   await page.keyboard.press("Enter");
@@ -209,7 +209,7 @@ test("covers route pages, denied reads, keyboard controls and clipboard failure"
   await page.goto("?demo=normal&d_persona=viewer");
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(page.getByTestId("overview-page")).toBeVisible();
-  await page.getByRole("button", { name: "VMs" }).click();
+  await page.locator(".primary-nav").getByRole("button", { name: "VMs" }).click();
   await expect(page.getByTestId("vms-page")).toBeVisible();
   await page.getByRole("tab", { name: "Actions" }).click();
   await page.getByRole("button", { name: "Release lease" }).click();

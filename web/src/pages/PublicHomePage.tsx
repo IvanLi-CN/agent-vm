@@ -7,6 +7,7 @@ import { formatDateTime, formatNumber, stateLabel, stateTone } from "../app/form
 import { changeLocale } from "../app/i18n";
 import type { PublicServiceState } from "../app/types";
 import { Badge, Button, Panel } from "../components/ui";
+import { ThemeToggle } from "../components/ThemeToggle";
 
 type PublicHomePageProps = { authFailure: boolean; normalizePath: boolean };
 
@@ -47,6 +48,7 @@ export function PublicHomePage({ authFailure, normalizePath }: PublicHomePagePro
       <div className="public-home-brand"><div className="auth-page-brand-mark" aria-hidden="true">A</div><div><strong>{t("product")}</strong><span>{t("public.subtitle")}</span></div></div>
       <div className="public-home-header-actions">
         <a className="ui-button ui-button-primary public-login-link" href={loginHref}><LogIn aria-hidden="true" /><span>{t("public.signIn")}</span></a>
+        <ThemeToggle />
         <div className="auth-page-locale" role="group" aria-label={t("shell.language")}>
           <button type="button" className={locale === "zh-CN" ? "selected" : ""} aria-pressed={locale === "zh-CN"} onClick={() => void changeLocale("zh-CN")}>中</button>
           <button type="button" className={locale === "en" ? "selected" : ""} aria-pressed={locale === "en"} onClick={() => void changeLocale("en")}>EN</button>

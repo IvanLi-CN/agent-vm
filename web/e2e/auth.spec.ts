@@ -70,3 +70,14 @@ test("suspends a page after session loss without refetching the resource", async
   expect(vmRequests).toBe(requestCount);
   await expect(page).toHaveURL(/\/vms$/);
 });
+
+test("keeps the auth error header inside the viewport between 561 and 620 CSS px", async ({ page }) => {
+  await page.route("**/api/v1/session", (route) => route.fulfill({ status: 500, contentType: "application/problem+json", body: jsonBody({ error: { code: "state_unavailable", phase: "authentication" } }) }));
+  await page.goto("/");
+  await expect(page.getByTestId("auth-error-layout")).toBeVisible();
+
+  for (const width of [561, 568, 583, 600, 620, 621]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(async () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+});

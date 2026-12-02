@@ -9,11 +9,11 @@ related_targets: []
 
 ## Scope and visitor mode
 
-- Primary target：随 Agent VM 产品交付的 `web/` 应用；当前尚无实现。
+- Primary target：随 Agent VM 产品交付的 `web/` 应用；管理台、认证状态页与公开状态页已实现并共用主题选择。
 - Mode：Operate。
 - 受众与任务：维护者检查已有 Agent 会话 VM，判断镜像与容量状态，执行受控维护，并追踪操作结果。
 - 产品事实以 [PRODUCT.md](../../PRODUCT.md) 为准；全局视觉约束以 [DESIGN.md](../../DESIGN.md) 为准；API、权限和状态边界以 [管理台合同](../../docs/specs/agent-vm/contracts/management-api.md) 及 [OpenAPI](../../docs/specs/agent-vm/contracts/management-api.yaml) 为准。
-- 当前任务仅更新文档合同；管理台本身仍未实现。已批准的实施计划覆盖后续代码与验收工作。
+- 当前任务维护设计合同与实现一致性；管理台和明暗主题已实现，验收状态见 DESIGN.md 与 PR 证据。
 
 ## First surface and navigation
 
@@ -52,7 +52,7 @@ related_targets: []
 
 **THESIS:** Overview 先呈现容量、准入、压力与来源新鲜度；进入资源检查后，在同一任务上下文核对对象、影响与动作，不用大块统计卡片挤占工作空间。
 
-**OWN-WORLD:** 浅灰框架包围白色工作面，导航和选中行保持中性；深青蓝用于数据与焦点，石墨黑用于主要提交动作。共享列、紧凑无衬线文字与标识等宽字体支持比较，危险与未知有独立文字表达。具体数值见 DESIGN.md 的首版实施基线。
+**OWN-WORLD:** 浅色以浅灰框架包围白色工作面，深色以石墨框架包围更深的工作面；导航和选中行保持中性，深青蓝用于数据与焦点，主提交动作在浅色为石墨黑、在深色为深青。共享列、紧凑无衬线文字与标识等宽字体支持比较，危险与未知有独立文字表达。具体数值见 DESIGN.md 的实施基线。
 
 **STORY:** 维护者先定位会话，再理解状态与影响，明确提交并持续查询结果。选中后固定上下文的交互贯穿 VM、镜像引用与操作记录；动效只解释选择、展开与状态变化。
 
@@ -64,10 +64,10 @@ related_targets: []
 
 **FINISH:** unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
 
-上述 FINISH 约束后续实际构建；本次初始化没有可验收 UI，也不宣称已完成该构建检查。Direction contract 只供开发与评审使用，不进入浏览器资源、页面内容或客户端包。
+上述 FINISH 约束继续适用于实现后的设计审查；界面已实现，明、暗和系统主题使用同一 Direction contract。Direction contract 只供开发与评审使用，不进入浏览器资源、页面内容或客户端包。
 
 ## Open inputs and review boundary
 
-浅色方向、色板、字体和初始尺寸已在 DESIGN.md 形成首版实施基线。深色主题不在当前交付范围；实际字体加载和组件交互状态仍需在界面中验证，当前没有已实现设计系统 sidecar。界面代码完成后运行 `$impeccable document`，提取实际系统并核对方向。
+色板、主题切换和颜色 token 在 DESIGN.md 形成实施基线，并与 `web/src/app/styles.css` 对齐；字体与尺寸作为设计基线，以实际界面为准。明、暗和系统模式已接入管理台、认证页与公开状态页；默认跟随系统，选择保存在当前浏览器。字体加载、组件交互和主题切换已做界面检查，完整可访问性仍按专项验收。
 
-界面语言已固定为 `zh-CN` 与 `en`，默认认证后落点为 Overview。真实代理 UID、外部 Origin、管理员主体、可用镜像来源、上传上限、staging 余量与隔离资源是部署启用输入，缺少必要配置时管理入口关闭。键盘、缩放、减少动态效果与错误关联需要在实际界面中提供证据；本文不宣称这些实现检查已经完成。
+界面语言已固定为 `zh-CN` 与 `en`，默认认证后落点为 Overview。真实代理 UID、外部 Origin、管理员主体、可用镜像来源、上传上限、staging 余量与隔离资源是部署启用输入，缺少必要配置时管理入口关闭。键盘、缩放、减少动态效果与错误关联仍需在专项验收中保留证据；本文不宣称完整可访问性认证。
