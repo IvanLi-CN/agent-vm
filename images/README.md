@@ -23,7 +23,7 @@ bun run images:build -- --all
 
 嵌套部署需要显式指定已审核的 `AGENT_VM_IMAGE_IDMAP_BASE`、`AGENT_VM_IMAGE_IDMAP_SIZE`。构建器使用无 profile 的临时容器，附加指定 pool/network、2 CPU 和 2 GiB 内存，每种模式至多一个并行构建实例。实例配置明确声明 privileged、nesting、mknod/setxattr interception；不挂载宿主 Docker socket。启动或 readiness 失败时不回退到其他模式。公共层 image 保留为缓存，临时实例及发布 alias 在任务结束时清理。
 
-`images/lock/ubuntu-24.04-amd64.lock.yaml` 固定基础 fingerprint、版本和官方二进制 SHA256，另以 SHA256 绑定同目录的 APT 包锁。APT 锁保存精确版本及签名仓库元数据中的包摘要；安装前核对摘要，包不可用时失败。版本更新必须显式刷新两份锁并审查差异，禁止用构建时查询的最新版本覆盖锁。相同锁保证固定输入与版本，不保证含随机 SSH host key、时间戳的压缩资产字节相同。
+`images/lock/ubuntu-24.04-amd64.lock.yaml` 固定工具链版本和官方二进制 SHA256；base 使用 `images:ubuntu/noble`，构建时解析实际 digest 并写入 manifest。APT 包按构建时 noble 仓库安装，不逐包锁定；实际包库存由 SBOM 记录。工具链版本更新必须显式刷新 lock 并审查差异。相同工具链与 base 解析结果不保证含随机 SSH host key、时间戳的压缩资产字节相同；发布以产物 checksum、manifest 和 SBOM 验证。
 
 每个镜像输出 `.tar.gz`、`.manifest.json`、`.sbom.json` 和 `.readiness.json`，总清单 `agent-vm-ubuntu24-SHA256SUMS` 覆盖全部文件。manifest 包含源码修订、lock 摘要、不可变镜像 fingerprint 和运行配置。SBOM 列出实际 Debian 包库存；语言/Node/Bun 二进制的版本、来源与摘要由 manifest 和锁补充。
 

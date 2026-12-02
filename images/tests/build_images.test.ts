@@ -19,7 +19,8 @@ describe("guest image builder", () => {
     const lock = Bun.file(join(root, "lock/ubuntu-24.04-amd64.lock.yaml"));
     return lock.text().then((text) => {
       expect(text).toContain("architecture: amd64");
-      expect(text).toContain("require_fingerprint: true");
+      expect(text).toContain("source: images:ubuntu/noble");
+      expect(text).not.toContain("require_fingerprint");
       expect(text).toContain("zulu: \"25.0.1\"");
       expect(text).toContain("maven: \"3.10.1\"");
       expect(text).toContain("postgresql-client-16");
@@ -54,7 +55,10 @@ if args and args[0]=="query" and "--project" in args:sys.exit(43)
 if "--project" in args:
  i=args.index("--project");del args[i:i+2]
 with open(os.environ["IMAGE_TEST_LOG"],"a") as f:f.write(json.dumps(args)+"\\n")
-if args[:2]==["image","info"]:sys.exit(1)
+if args[:2]==["image","info"]:
+ if args[2]=="images:ubuntu/noble":
+  print(json.dumps({"fingerprint":"a"*64}));sys.exit(0)
+ sys.exit(1)
 if os.environ.get("IMAGE_TEST_FAIL_START")=="1" and args[0]=="start":
  if "unprivileged" in args[1]:time.sleep(0.3)
  sys.exit(42)
