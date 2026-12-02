@@ -92,7 +92,7 @@ describe("management console workflow", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
 
-    await user.click(themeGroup.getByRole("button", { name: "System" }));
+    await user.click(themeGroup.getByRole("button", { name: "Follow system" }));
     expect(document.documentElement.dataset.themePreference).toBe("system");
     localStorage.removeItem(THEME_STORAGE_KEY);
   });

@@ -235,7 +235,7 @@ i18n.addResource("en", "translation", "shell.themeLight", "Light");
 i18n.addResource("zh-CN", "translation", "shell.themeDark", "深色");
 i18n.addResource("en", "translation", "shell.themeDark", "Dark");
 i18n.addResource("zh-CN", "translation", "shell.themeSystem", "跟随系统");
-i18n.addResource("en", "translation", "shell.themeSystem", "System");
+i18n.addResource("en", "translation", "shell.themeSystem", "Follow system");
 i18n.addResource("zh-CN", "translation", "shell.themeCurrent", "主题：{{theme}}，点击切换");
 i18n.addResource("en", "translation", "shell.themeCurrent", "Theme: {{theme}}. Activate to switch.");
 

@@ -13,7 +13,7 @@ description: 面向维护者、始终保留目标与操作上下文的检修工�
 
 用户已选择“清单与受控操作并列”作为首个界面的方向，并将“检修工作台”视觉作为实施基线。本文记录当前实现基线：框架、工作面、主题、状态和组件状态来自 `web/src/app/styles.css` 与已实现的界面；它仍不替代浏览器视觉证据和专项可访问性验收。首个 VM 检查面的具体构图与流程保存在 [Web 界面简报](.impeccable/surfaces/web.md)，产品事实与范围见 [PRODUCT.md](PRODUCT.md)。
 
-具体视觉基线采用 design-taste-frontend 的应用方向 `framed-sheet`，抽取 seed 为 `1399279798`，没有重抽。浅色框架与深色框架都包围各自的工作面，深青蓝用于少量数据与焦点，主提交动作在浅色为石墨黑、在深色为深青。选择理由、备选比较与适配记录见 [视觉研究笔记](.taste-skill/brief.md)，原始方向表见 [direction.json](.taste-skill/direction.json)。以下数值与 `web/src/app/styles.css` 的实现 token 对齐，并以实际浏览器证据复核。
+具体视觉基线采用 design-taste-frontend 的应用方向 `framed-sheet`，抽取 seed 为 `1399279798`，没有重抽。浅色框架与深色框架都包围各自的工作面，深青蓝用于少量数据与焦点，主提交动作在浅色为石墨黑、在深色为深青。选择理由、备选比较与适配记录见 [视觉研究笔记](.taste-skill/brief.md)，原始方向表见 [direction.json](.taste-skill/direction.json)。以下色彩与主题 token 与 `web/src/app/styles.css` 的实现对齐；字号、行高和尺寸仍是设计目标，以实际界面为准，并以浏览器证据复核。
 
 界面呈现为清晰、平整、可长时间阅读的工作表面。图像只用于解释真实资源关系，不使用装饰性插画替代数据。动效只解释选择、展开和状态变化；数据刷新保留阅读位置、选择与焦点，避免列表跳动和闪烁，并尊重减少动态效果的偏好。
 

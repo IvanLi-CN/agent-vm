@@ -27,8 +27,8 @@ export const Switching: Story = {
     await userEvent.click(await group.findByRole("button", { name: /深色|Dark/ }));
     expect(group.getByRole("button", { name: /深色|Dark/ })).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    await userEvent.click(await group.findByRole("button", { name: /跟随系统|System/ }));
-    expect(group.getByRole("button", { name: /跟随系统|System/ })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(await group.findByRole("button", { name: /跟随系统|Follow system/ }));
+    expect(group.getByRole("button", { name: /跟随系统|Follow system/ })).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.themePreference).toBe("system");
   },
 };

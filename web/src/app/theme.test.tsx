@@ -125,7 +125,7 @@ describe("theme preference", () => {
     expect(themeMeta()).toBe("#0e1112");
     expect(changes).toContain("dark");
 
-    dispatch(THEME_STORAGE_KEY, "dark", window.sessionStorage);
+    dispatch(THEME_STORAGE_KEY, "light", window.sessionStorage);
     expect(fresh.getThemePreference()).toBe("dark");
 
     dispatch(THEME_STORAGE_KEY, "violet", window.localStorage);
