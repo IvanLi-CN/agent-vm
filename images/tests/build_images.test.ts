@@ -28,7 +28,7 @@ describe("guest image builder", () => {
       expect(text).toContain("https://nodejs.org/dist/v24.11.1/");
       expect(text).toContain("https://go.dev/dl/go1.25.4.linux-amd64.tar.gz");
       expect(text).toContain("https://static.rust-lang.org/dist/rust-1.91.1-");
-      expect(text).toContain("https://dlcdn.apache.org/maven/maven-3/3.10.1/binaries/apache-maven-3.10.1-bin.tar.gz");
+      expect(text).toContain("https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.1/apache-maven-3.10.1-bin.tar.gz");
       expect(text).not.toContain("playwright");
     });
   });
