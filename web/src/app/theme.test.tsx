@@ -94,4 +94,64 @@ describe("theme preference", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.dataset.themePreference).toBe("system");
   });
+
+  it("reads a saved explicit preference during initialization", async () => {
+    vi.resetModules();
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    // Re-evaluate initialization against the saved preference.
+    const fresh = await import("./theme");
+    fresh.initializeTheme();
+
+    expect(fresh.getThemePreference()).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.themePreference).toBe("dark");
+    expect(themeMeta()).toBe("#0e1112");
+  });
+
+  it("syncs a theme change from another tab and ignores other storage areas", async () => {
+    vi.resetModules();
+    // Re-evaluate initialization so the storage listener belongs to the fresh module.
+    const fresh = await import("./theme");
+    fresh.initializeTheme();
+    const changes: string[] = [];
+    const unsubscribe = fresh.subscribeTheme(() => changes.push(fresh.getThemePreference()));
+    const dispatch = (key: string | null, newValue: string | null, storageArea: Storage) => {
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue, storageArea }));
+    };
+
+    dispatch(THEME_STORAGE_KEY, "dark", window.localStorage);
+    expect(fresh.getThemePreference()).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(themeMeta()).toBe("#0e1112");
+    expect(changes).toContain("dark");
+
+    dispatch(THEME_STORAGE_KEY, "dark", window.sessionStorage);
+    expect(fresh.getThemePreference()).toBe("dark");
+
+    dispatch(THEME_STORAGE_KEY, "violet", window.localStorage);
+    expect(fresh.getThemePreference()).toBe("system");
+
+    dispatch(THEME_STORAGE_KEY, "dark", window.localStorage);
+    dispatch(null, null, window.localStorage);
+    expect(fresh.getThemePreference()).toBe("system");
+
+    dispatch("other", "dark", window.localStorage);
+    expect(fresh.getThemePreference()).toBe("system");
+    unsubscribe();
+  });
+
+  it("falls back to system when storage reads throw and still switches when writes throw", async () => {
+    vi.resetModules();
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    // Re-evaluate with a blocked storage read.
+    const fresh = await import("./theme");
+    expect(fresh.getThemePreference()).toBe("system");
+    getItem.mockRestore();
+
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    fresh.setThemePreference("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.themePreference).toBe("dark");
+    setItem.mockRestore();
+  });
 });

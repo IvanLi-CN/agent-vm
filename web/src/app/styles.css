@@ -44,6 +44,7 @@
   --primary: #1d1f20;
   --primary-foreground: #ffffff;
   --primary-hover: #34383a;
+  --tooltip-ink: #ffffff;
   --accent: #1b6c80;
   --accent-soft: #e6f3f5;
   --accent-ink: #ffffff;
@@ -86,6 +87,7 @@ html[data-theme="dark"] {
   --primary: #247383;
   --primary-foreground: #ffffff;
   --primary-hover: #2a7d90;
+  --tooltip-ink: #15191a;
   --accent: #5cb9ce;
   --accent-soft: #122d33;
   --accent-ink: #071316;
@@ -850,7 +852,9 @@ html[data-theme="dark"] [data-slot="context-menu-content"] {
 }
 
 @media (max-width: 767px) {
-  html[data-theme="dark"] .demo-inspector {
+  html[data-theme="dark"] .demo-inspector,
+  html[data-theme="dark"] .demo-runtime--right .demo-inspector,
+  html[data-theme="dark"] .demo-runtime--left .demo-inspector {
     box-shadow: 0 -18px 44px rgba(0, 0, 0, .55);
   }
 }

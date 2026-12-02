@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, userEvent, within } from "@storybook/test";
 import { useLayoutEffect, type ReactNode } from "react";
-import i18n from "../app/i18n";
+import "../app/i18n";
 import { initializeTheme, setThemePreference, type ThemePreference } from "../app/theme";
 import { ThemeToggle } from "../components/ThemeToggle";
 
@@ -23,13 +23,12 @@ export const System: Story = { render: () => <ThemeFrame initial="system"><Theme
 export const Switching: Story = {
   render: () => <ThemeFrame initial="system"><ThemeToggle /></ThemeFrame>,
   play: async ({ canvasElement }) => {
-    await i18n.changeLanguage("en");
-    const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: "Dark" }));
-    expect(canvas.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+    const group = within(within(canvasElement).getByRole("group", { name: /主题|Theme/ }));
+    await userEvent.click(await group.findByRole("button", { name: /深色|Dark/ }));
+    expect(group.getByRole("button", { name: /深色|Dark/ })).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    await userEvent.click(canvas.getByRole("button", { name: "System" }));
-    expect(canvas.getByRole("button", { name: "System" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(await group.findByRole("button", { name: /跟随系统|System/ }));
+    expect(group.getByRole("button", { name: /跟随系统|System/ })).toHaveAttribute("aria-pressed", "true");
     expect(document.documentElement.dataset.themePreference).toBe("system");
   },
 };

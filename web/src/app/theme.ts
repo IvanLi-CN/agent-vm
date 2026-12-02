@@ -93,6 +93,11 @@ export function initializeTheme(): void {
   }
   window.addEventListener("storage", (event) => {
     if (event.key !== THEME_STORAGE_KEY && event.key !== null) return;
+    try {
+      if (event.storageArea && event.storageArea !== window.localStorage) return;
+    } catch {
+      return;
+    }
     preference = isThemePreference(event.newValue) ? event.newValue : "system";
     applyTheme();
     notifyThemeListeners();

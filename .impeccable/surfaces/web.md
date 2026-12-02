@@ -9,11 +9,11 @@ related_targets: []
 
 ## Scope and visitor mode
 
-- Primary target：随 Agent VM 产品交付的 `web/` 应用；当前尚无实现。
+- Primary target：随 Agent VM 产品交付的 `web/` 应用；管理台、认证状态页与公开状态页已实现并共用主题选择。
 - Mode：Operate。
 - 受众与任务：维护者检查已有 Agent 会话 VM，判断镜像与容量状态，执行受控维护，并追踪操作结果。
 - 产品事实以 [PRODUCT.md](../../PRODUCT.md) 为准；全局视觉约束以 [DESIGN.md](../../DESIGN.md) 为准；API、权限和状态边界以 [管理台合同](../../docs/specs/agent-vm/contracts/management-api.md) 及 [OpenAPI](../../docs/specs/agent-vm/contracts/management-api.yaml) 为准。
-- 当前任务仅更新文档合同；管理台本身仍未实现。已批准的实施计划覆盖后续代码与验收工作。
+- 当前任务维护设计合同与实现一致性；管理台和明暗主题已实现，验收状态见 DESIGN.md 与 PR 证据。
 
 ## First surface and navigation
 
