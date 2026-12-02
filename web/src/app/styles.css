@@ -83,9 +83,9 @@ html[data-theme="dark"] {
   --text: #e6ebeb;
   --muted: #a2abad;
   --faint: #8b9598;
-  --primary: #e6ebeb;
-  --primary-foreground: #0f1314;
-  --primary-hover: #f3f7f7;
+  --primary: #247383;
+  --primary-foreground: #ffffff;
+  --primary-hover: #2a7d90;
   --accent: #5cb9ce;
   --accent-soft: #122d33;
   --accent-ink: #071316;
