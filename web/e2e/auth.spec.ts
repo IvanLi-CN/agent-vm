@@ -28,7 +28,7 @@ test("shows an explicit login for an unauthenticated deep link", async ({ page }
 
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId("public-home")).toBeVisible();
-  await expect(page.getByRole("heading", { name: /agent vm/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /public operational status|公开运行状态/i })).toBeVisible();
   await expect(page.locator(".app-frame")).toHaveCount(0);
   const login = page.getByRole("link", { name: /sign in to management|登录管理台/i });
   await expect(login).toHaveAttribute("href", "/api/v1/auth/oidc/start?return_to=%2F");

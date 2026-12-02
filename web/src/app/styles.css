@@ -133,9 +133,13 @@ svg { flex: none; }
 .app-route-loading { display: grid; min-height: 100vh; place-items: center; color: var(--muted); background: var(--frame); }
 .sidebar { width: 228px; flex: 0 0 228px; display: flex; flex-direction: column; padding: 20px 16px 16px; background: var(--frame); }
 .brand-lockup, .mobile-brand { display: flex; align-items: center; gap: 10px; min-height: 32px; }
-.brand-lockup strong, .mobile-brand strong { display: block; font-weight: 600; font-size: 15px; }
-.brand-lockup span { display: block; color: var(--muted); font-size: 12px; }
-.brand-mark { display: grid; place-items: center; width: 28px; height: 28px; color: var(--accent-ink); background: var(--accent); border-radius: 6px; font-weight: 600; }
+.brand-lockup strong, .mobile-brand strong { display: block; font-weight: 600; font-size: 15px; line-height: 1.15; }
+.brand-lockup > div > span { display: block; color: var(--muted); font-size: 12px; line-height: 1.25; }
+.brand-mark { display: block; width: 32px; height: 32px; flex: none; }
+.brand-vm { color: var(--accent); font-family: var(--mono); font-size: .93em; font-weight: 500; letter-spacing: 0; }
+.brand-mark-dark { display: none; }
+.dark .brand-mark-light { display: none; }
+.dark .brand-mark-dark { display: block; }
 .nav-heading { margin: 42px 10px 12px; color: var(--muted); font-size: 12px; }
 .primary-nav { display: flex; flex-direction: column; gap: 4px; }
 .nav-item { display: flex; align-items: center; gap: 10px; min-height: 36px; width: 100%; padding: 0 10px; color: var(--muted); background: transparent; border: 0; border-radius: 6px; text-align: left; }
@@ -443,10 +447,13 @@ svg { flex: none; }
 .auth-page-header { display: flex; align-items: center; justify-content: space-between; min-height: 84px; padding: 20px 28px; border-bottom: 1px solid var(--border); }
 .auth-page-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: min(1120px, 100%); margin: 0 auto; }
 .auth-page-brand { display: flex; align-items: center; gap: 10px; }
-.auth-page-brand strong, .auth-page-brand span { display: block; }
-.auth-page-brand strong { font-size: 15px; font-weight: 600; }
-.auth-page-brand span { margin-top: 1px; color: var(--muted); font-size: 12px; }
-.auth-page-brand-mark { display: grid; place-items: center; width: 36px; height: 36px; color: var(--accent-ink); background: var(--accent); border-radius: 8px; font-size: 15px; font-weight: 600; }
+.auth-page-brand strong, .auth-page-brand > div > span { display: block; }
+.auth-page-brand strong { font-size: 15px; font-weight: 600; line-height: 1.15; }
+.auth-page-brand > div > span { margin-top: 1px; color: var(--muted); font-size: 12px; line-height: 1.25; }
+.auth-page-brand-mark { display: block; width: 40px; height: 40px; flex: none; }
+.auth-page-brand-mark-dark { display: none; }
+.dark .auth-page-brand-mark-light { display: none; }
+.dark .auth-page-brand-mark-dark { display: block; }
 .auth-page-header-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .auth-page-header-actions .ui-button { min-height: 44px; }
 .auth-page-locale { display: flex; gap: 2px; padding: 2px; background: var(--raised); border-radius: 6px; }
@@ -482,9 +489,9 @@ svg { flex: none; }
 .public-home { display: flex; flex-direction: column; min-height: 100vh; background: var(--frame); }
 .public-home-header { display: flex; align-items: center; justify-content: space-between; min-height: 72px; padding: 16px 28px; }
 .public-home-brand { display: flex; align-items: center; gap: 10px; }
-.public-home-brand strong, .public-home-brand span { display: block; }
-.public-home-brand strong { font-size: 15px; font-weight: 600; }
-.public-home-brand span { margin-top: 1px; color: var(--muted); font-size: 12px; }
+.public-home-brand strong, .public-home-brand > div > span { display: block; }
+.public-home-brand strong { font-size: 15px; font-weight: 600; line-height: 1.15; }
+.public-home-brand > div > span { margin-top: 1px; color: var(--muted); font-size: 12px; line-height: 1.25; }
 .public-home-header-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .public-home-header-actions .ui-button { min-height: 36px; }
 .auth-login-link, .public-login-link { color: var(--primary-foreground); background: var(--primary); border: 1px solid var(--primary); border-radius: var(--radius-control); }
@@ -496,11 +503,9 @@ svg { flex: none; }
 .public-login-link svg { width: 16px; height: 16px; }
 .public-home-main { display: flex; flex: 1; align-items: flex-start; padding: 72px 24px 64px; }
 .public-home-content { width: min(880px, 100%); margin: 0 auto; }
-.public-home-intro { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 28px; }
-.public-home-intro-icon { display: grid; flex: none; place-items: center; width: 48px; height: 48px; color: var(--accent); background: var(--accent-soft); border-radius: 8px; }
-.public-home-intro-icon svg { width: 24px; height: 24px; }
-.public-home-intro h1 { font-size: 30px; line-height: 38px; }
-.public-home-intro p { max-width: 64ch; margin-top: 6px; font-size: 15px; line-height: 1.6; }
+.public-home-intro { display: block; margin-bottom: 28px; }
+.public-home-intro h1 { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+.public-home-intro p { max-width: 64ch; margin-top: 6px; font-size: 14px; line-height: 20px; }
 .public-home-notice { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 16px; padding: 12px 14px; color: var(--warning); background: var(--warning-bg); border-radius: 6px; }
 .public-home-notice > svg { flex: none; width: 17px; height: 17px; margin-top: 1px; }
 .public-home-notice strong { display: block; font-size: 13px; font-weight: 500; }
@@ -715,10 +720,8 @@ svg { flex: none; }
   .public-home-header-actions { width: 100%; flex-wrap: wrap; justify-content: flex-start; gap: 8px; margin-left: 0; }
   .public-home-header-actions .public-login-link { flex: 1 1 100%; min-height: 44px; justify-content: center; }
   .public-home-main { padding: 36px 16px 52px; }
-  .public-home-intro { gap: 12px; margin-bottom: 22px; }
-  .public-home-intro-icon { width: 40px; height: 40px; }
-  .public-home-intro-icon svg { width: 20px; height: 20px; }
-  .public-home-intro h1 { font-size: 24px; line-height: 30px; }
+  .public-home-intro { margin-bottom: 22px; }
+  .public-home-intro h1 { font-size: 20px; line-height: 26px; }
   .public-home-intro p { font-size: 14px; }
   .public-status-header { display: block; padding: 16px; }
   .public-status-header .status-badge { display: inline-flex; margin-top: 12px; }

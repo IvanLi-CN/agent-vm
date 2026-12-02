@@ -47,5 +47,10 @@ a[href='#nd-page']:focus { position: fixed; z-index: 60; width: auto; height: au
 @media (max-width: 767px) { .diagram-expanded { inset: .5rem; } }
 
 .docs-sidebar-tools { display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; }
+.docs-brand { display: inline-flex; align-items: center; gap: .5rem; }
+.docs-brand img { width: 24px; height: 24px; flex: none; }
+.docs-brand-mark-dark { display: none; }
+.dark .docs-brand-mark-light { display: none; }
+.dark .docs-brand-mark-dark { display: inline-block; }
 .docs-version { padding-inline: .5rem; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--color-fd-muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 767px) { .docs-sidebar-tools { flex: 0 0 auto; } }

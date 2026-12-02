@@ -1,4 +1,4 @@
-import { Activity, CheckCircle2, CircleHelp, Clock3, LogIn, TriangleAlert } from "lucide-react";
+import { CheckCircle2, CircleHelp, Clock3, LogIn, TriangleAlert } from "lucide-react";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,7 @@ import { changeLocale } from "../app/i18n";
 import type { PublicServiceState } from "../app/types";
 import { Badge, Button, Panel } from "../components/ui";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { ProductWordmark } from "../components/ProductWordmark";
 
 type PublicHomePageProps = { authFailure: boolean; normalizePath: boolean };
 
@@ -45,7 +46,7 @@ export function PublicHomePage({ authFailure, normalizePath }: PublicHomePagePro
 
   return <div className="public-home" data-testid="public-home">
     <header className="public-home-header">
-      <div className="public-home-brand"><div className="auth-page-brand-mark" aria-hidden="true">A</div><div><strong>{t("product")}</strong><span>{t("public.subtitle")}</span></div></div>
+      <div className="public-home-brand"><img className="auth-page-brand-mark auth-page-brand-mark-light" src="/agent-vm-mark.svg?v=3" alt="" width={40} height={40} /><img className="auth-page-brand-mark auth-page-brand-mark-dark" src="/agent-vm-mark-inverse.svg?v=3" alt="" width={40} height={40} /><div><strong><ProductWordmark /></strong><span>{t("public.subtitle")}</span></div></div>
       <div className="public-home-header-actions">
         <a className="ui-button ui-button-primary public-login-link" href={loginHref}><LogIn aria-hidden="true" /><span>{t("public.signIn")}</span></a>
         <ThemeToggle />
@@ -58,8 +59,8 @@ export function PublicHomePage({ authFailure, normalizePath }: PublicHomePagePro
     <main className="public-home-main">
       <div className="public-home-content">
         <div className="public-home-intro">
-          <div className="public-home-intro-icon" aria-hidden="true"><Activity /></div>
-          <div><h1>{t("public.title")}</h1><p>{t("public.intro")}</p></div>
+          <h1>{t("public.subtitle")}</h1>
+          <p>{t("public.intro")}</p>
         </div>
         {authFailure ? <div className="public-home-notice" role="status" aria-live="polite"><TriangleAlert aria-hidden="true" /><div><strong>{t("public.authFailed")}</strong><p>{t("public.authFailedText")}</p></div></div> : null}
         <Panel className="public-status-panel" data-testid="public-status-panel">
