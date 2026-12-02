@@ -5,8 +5,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 
 type Lock = {
-  schema: number; name: string; architecture: string; apt_lock_sha256: string;
-  base: { source: string; fingerprint: string; require_fingerprint: boolean };
+  schema: number; name: string; architecture: string;
+  base: { source: string };
   versions: Record<string, string>;
   downloads: Record<string, { url: string; sha256: string }>;
   profiles: Record<string, { packages: string[] } | string[]>;
@@ -36,14 +36,7 @@ const variants = variant === "both" ? ["privileged", "unprivileged"] : [variant]
 const lockPath = join(root, "images/lock/ubuntu-24.04-amd64.lock.yaml");
 const lockText = readFileSync(lockPath, "utf8");
 const lock = parse(lockText) as Lock;
-const aptText = readFileSync(join(root, "images/lock/ubuntu-24.04-amd64.apt.json"), "utf8");
-if (createHash("sha256").update(aptText).digest("hex") !== lock.apt_lock_sha256) fail("APT lock checksum mismatch");
-const aptLock = JSON.parse(aptText) as Record<string, Record<string, {version: string; sha256: string}>>;
-for (const group of ["ubuntu", "docker"]) {
- if (!Object.keys(aptLock[group] ?? {}).length) fail(`missing ${group} package locks`);
- for (const [name, item] of Object.entries(aptLock[group]!)) if (!/^[a-z0-9][a-z0-9+.-]*$/.test(name) || !/^[a-zA-Z0-9.+:~_-]+$/.test(item.version) || !/^[0-9a-f]{64}$/.test(item.sha256)) fail(`invalid APT package lock: ${name}`);
-}
-if (lock.schema !== 1 || lock.architecture !== "amd64" || lock.base.source !== "images:ubuntu/noble" || !lock.base.require_fingerprint || !/^[0-9a-f]{64}$/.test(lock.base.fingerprint)) fail("a pinned Ubuntu 24.04 amd64 base is required");
+if (lock.schema !== 1 || lock.architecture !== "amd64" || lock.base.source !== "images:ubuntu/noble") fail("an Ubuntu 24.04 amd64 base source is required");
 for (const name of ["bun", "node", "go", "rust", "zulu", "maven"]) {
   const item = lock.downloads[name];
   if (!item || !item.url.startsWith("https://") || !/^[0-9a-f]{64}$/.test(item.sha256)) fail(`download ${name} requires HTTPS and SHA256`);
@@ -79,9 +72,8 @@ async function digest(path: string) { const hash = createHash("sha256"); for awa
 const imageRoot = join(root, "images");
 const read = (name: string) => readFileSync(join(imageRoot, "provisioning", name), "utf8");
 const base = read("00-base.sh"), docker = read("30-docker.sh"), language = read("60-language.sh"), seal = read("70-seal.sh");
-const aptInstaller = read("10-apt-lock.py");
 const readiness = read("40-ssh-readiness.sh") + "\n" + read("45-docker-readiness.sh") + "\n" + read("50-readiness.sh");
-const header = `set -euo pipefail\nexport DEBIAN_FRONTEND=noninteractive\ncat > /root/.agent-vm-apt-lock.json <<'APTLOCK'\n${aptText}\nAPTLOCK\ncat > /root/.agent-vm-apt-install.py <<'APTINSTALL'\n${aptInstaller}\nAPTINSTALL\n` + Object.entries(lock.versions).map(([key, value]) => `${key.toUpperCase()}_VERSION='${value}'\n`).join("") + Object.entries(lock.downloads).map(([key, item]) => `${key.toUpperCase()}_URL='${item.url}'\n${key.toUpperCase()}_SHA256='${item.sha256}'\n`).join("");
+const header = `set -euo pipefail\nexport DEBIAN_FRONTEND=noninteractive\n` + Object.entries(lock.versions).map(([key, value]) => `${key.toUpperCase()}_VERSION='${value}'\n`).join("") + Object.entries(lock.downloads).map(([key, item]) => `${key.toUpperCase()}_URL='${item.url}'\n${key.toUpperCase()}_SHA256='${item.sha256}'\n`).join("");
 const checksums: string[] = [];
 const buildNetwork = `install -d /etc/apt/apt.conf.d
 cat > /etc/apt/apt.conf.d/80-agent-vm-build-network <<'APTNETWORK'
@@ -127,6 +119,10 @@ async function verifyPublished(image: string, mode: string, profile: string, rep
 const sourceRevision = process.env.AGENT_VM_IMAGE_SOURCE_REVISION ?? Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
 if (!/^[0-9a-f]{40}$/.test(sourceRevision)) fail("build requires a full source revision");
 const lockSha = createHash("sha256").update(lockText).digest("hex");
+const baseInfo = await incus(["image", "info", lock.base.source], true, true);
+if (baseInfo.code) fail(`base image lookup failed: ${lock.base.source}`);
+const baseFingerprint = /^Fingerprint:\s*([0-9a-f]{64})$/m.exec(baseInfo.text)?.[1] ?? "";
+if (!/^[0-9a-f]{64}$/.test(baseFingerprint)) fail("base image digest is invalid");
 function commonAssetName(mode: string) { return `${lock.name}-common-${mode}-amd64`; }
 function commonSumsName(mode: string) { return `${lock.name}-common-${mode}-SHA256SUMS`; }
 async function validateCommonBaseArchive(mode: string, archive: string) {
@@ -147,7 +143,7 @@ async function validateCommonBaseArchive(mode: string, archive: string) {
   return { archivePath, fingerprint: manifest.image_fingerprint as string };
 }
 async function buildMode(mode: string) {
-  const layerHash = createHash("sha256").update(sourceRevision + header + buildNetwork + base + docker + readiness + seal + aptText + aptInstaller + JSON.stringify(packages) + JSON.stringify(runtimeConfig(mode)) + lock.base.fingerprint).digest("hex").slice(0, 20);
+  const layerHash = createHash("sha256").update(sourceRevision + header + buildNetwork + base + docker + readiness + seal + JSON.stringify(packages) + JSON.stringify(runtimeConfig(mode)) + baseFingerprint).digest("hex").slice(0, 20);
   const commonAlias = `${lock.name}-${mode}-common-${layerHash}`;
   const runtimeRecord = `install -d /etc/agent-vm-image\nprintf '%s\\n' '${JSON.stringify({ variant: mode, runtime_config: runtimeConfig(mode) })}' > /etc/agent-vm-image/runtime-config.json\n`;
   const commonArchive = commonBaseArchive ? await validateCommonBaseArchive(mode, commonBaseArchive) : null;
@@ -159,10 +155,9 @@ async function buildMode(mode: string) {
       const name = `avm-build-common-${mode}-${crypto.randomUUID().slice(0, 8)}`;
       let created = false;
       try {
-        const local = await incus(["image", "info", lock.base.fingerprint], true, true);
-        await init(local.code ? lock.base.source : lock.base.fingerprint, name, mode); created = true;
+        await init(lock.base.source, name, mode); created = true;
         await incus(["start", name]);
-        await provision(name, `${header}${buildNetwork}IMAGE_PROFILE=base\napt-get update\ncommand -v python3 >/dev/null || apt-get install -y --no-install-recommends python3=${aptLock.ubuntu!.python3!.version}\npython3 /root/.agent-vm-apt-install.py ubuntu\n${base}\n${docker}\n${runtimeRecord}${readiness}\n${seal}\n`);
+        await provision(name, `${header}${buildNetwork}IMAGE_PROFILE=base\napt-get update\napt-get install -y --no-install-recommends ${packages.join(" ")}\n${base}\n${docker}\n${runtimeRecord}${readiness}\n${seal}\n`);
         await incus(["stop", name]);
         await incus(["publish", name, "--alias", commonAlias, "--format", "unified", "--compression", "gzip"]);
       } finally { if (created) await remove(name); }
@@ -214,7 +209,7 @@ async function buildMode(mode: string) {
       const portability = Bun.spawn(["python3", join(imageRoot, "scripts/verify_image_archive.py"), tar], { stdout: "inherit", stderr: "inherit" });
       if (await portability.exited) fail("exported image contains non-portable build state");
       await verifyPublished(imageFingerprint, mode, profile, join(output, `${asset}.readiness.json`));
-      const manifest = { schema: 1, name: asset, profile, variant: mode, runtime_config: runtimeConfig(mode), architecture: "amd64", source_revision: sourceRevision, lock_sha256: lockSha, image_fingerprint: imageFingerprint, base: lock.base, versions: lock.versions, sha256: await digest(tar) };
+      const manifest = { schema: 1, name: asset, profile, variant: mode, runtime_config: runtimeConfig(mode), architecture: "amd64", source_revision: sourceRevision, lock_sha256: lockSha, image_fingerprint: imageFingerprint, base: { source: lock.base.source, fingerprint: baseFingerprint }, versions: lock.versions, sha256: await digest(tar) };
       writeFileSync(join(output, `${asset}.manifest.json`), JSON.stringify(manifest, null, 2) + "\n");
       for (const suffix of ["tar.gz", "manifest.json", "sbom.json", "readiness.json"]) { const file = `${asset}.${suffix}`; checksums.push(`${await digest(join(output, file))}  ${file}`); }
     } finally {

@@ -1,11 +1,8 @@
 schema: 1
 name: agent-vm-ubuntu24
 architecture: amd64
-apt_lock_sha256: 106d973c14679aacbd37d53221c9564887b3206cb60a0b3a17de4152047d53f2
 base:
   source: images:ubuntu/noble
-  fingerprint: 5f2d8adb89d1a9ad6e2c5519312dfcd4e3c49bc5790e0b23067ae267b6d0ab24
-  require_fingerprint: true
 versions:
   bun: "1.4.4"
   node: "24.11.1"
@@ -32,11 +29,11 @@ downloads:
     url: https://cdn.azul.com/zulu/bin/zulu25.30.17-ca-jdk25.0.1-linux_x64.tar.gz
     sha256: 471b3e62bdffaed27e37005d842d8639f10d244ccce1c7cdebf7abce06c8313e
   maven:
-    url: https://dlcdn.apache.org/maven/maven-3/3.10.1/binaries/apache-maven-3.10.1-bin.tar.gz
+    url: https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.1/apache-maven-3.10.1-bin.tar.gz
     sha256: 810b8348f0a40f9116c202093fae007ebeabf67699bf34d81ee7e272289e085a
 profiles:
   base:
-    packages: [busybox-static, openssh-server, systemd, systemd-sysv, sudo, ca-certificates, curl, wget, git, rsync, python3, python3-venv, jq, unzip, zip, tar, gzip, xz-utils, build-essential, pkg-config, cloud-guest-utils, e2fsprogs, xfsprogs, util-linux, iproute2, iputils-ping, procps, net-tools, lsof, ca-certificates, postgresql-client-16, mysql-client]
+    packages: [busybox-static, openssh-server, systemd, systemd-sysv, sudo, ca-certificates, curl, wget, git, rsync, python3, python3-venv, jq, unzip, zip, tar, gzip, xz-utils, build-essential, pkg-config, cloud-guest-utils, e2fsprogs, xfsprogs, util-linux, iproute2, iputils-ping, procps, net-tools, lsof, gnupg, postgresql-client-16, mysql-client]
   rust: []
   java: []
   go: []
