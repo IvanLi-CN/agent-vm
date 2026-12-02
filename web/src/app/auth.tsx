@@ -145,7 +145,7 @@ function AuthErrorLayout({ titleKey, descriptionKey, loginLabelKey, loginHref, r
       <div className="auth-page-header-inner">
         <div className="auth-page-brand"><div className="auth-page-brand-mark" aria-hidden="true">A</div><div><strong>{t("product")}</strong><span>{t("productSub")}</span></div></div>
         <div className="auth-page-header-actions">
-          {loginHref && loginLabelKey ? <a className="ui-button ui-button-primary auth-login-link" href={loginHref}><LogIn aria-hidden="true" /><span>{t(loginLabelKey)}</span></a> : null}
+          {loginHref && loginLabelKey ? <a className="ui-button ui-button-secondary auth-login-link" href={loginHref}><LogIn aria-hidden="true" /><span>{t(loginLabelKey)}</span></a> : null}
           {retry ? <Button variant="ghost" onClick={retry}>{t("common.retry")}</Button> : null}
           <ThemeToggle />
           <div className="auth-page-locale" role="group" aria-label={t("shell.language")}>
