@@ -24,7 +24,7 @@ jobs:
     name: Release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
       - uses: oven-sh/setup-bun@v2
@@ -39,7 +39,7 @@ jobs:
         run: bun run skills/agent-vm-ops/scripts/release.ts --target "${{ inputs.target }}"
       - name: Preserve release state for recovery
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-state-${{ github.run_id }}
           path: release-state/
