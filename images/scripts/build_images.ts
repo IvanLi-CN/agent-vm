@@ -160,7 +160,7 @@ async function buildMode(mode: string) {
       let created = false;
       try {
         const local = await incus(["image", "info", lock.base.fingerprint], true, true);
-        await init(local.code ? `images:${lock.base.fingerprint}` : lock.base.fingerprint, name, mode); created = true;
+        await init(local.code ? lock.base.source : lock.base.fingerprint, name, mode); created = true;
         await incus(["start", name]);
         await provision(name, `${header}${buildNetwork}IMAGE_PROFILE=base\napt-get update\ncommand -v python3 >/dev/null || apt-get install -y --no-install-recommends python3=${aptLock.ubuntu!.python3!.version}\npython3 /root/.agent-vm-apt-install.py ubuntu\n${base}\n${docker}\n${runtimeRecord}${readiness}\n${seal}\n`);
         await incus(["stop", name]);
