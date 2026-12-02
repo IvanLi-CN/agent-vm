@@ -2553,6 +2553,12 @@ func (s *Service) verifyResidentNativeState(ctx context.Context) error {
 		if task.State != stateActive && task.State != stateCached {
 			continue
 		}
+		// ADR 0056: reboot recovery skips pinned tasks. A host restart stops
+		// every guest because managed instances never autostart, so probing a
+		// pinned task would close admission until its owner restarts it.
+		if task.PinnedAt != nil {
+			continue
+		}
 		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(s.Config.WorkerTimeoutSeconds)*time.Second)
 		var verifyErr error
 		if task.State == stateActive {
@@ -2589,10 +2595,15 @@ func (s *Service) verifyActiveGuest(ctx context.Context, task *state.Task) error
 	if parseErr != nil {
 		return protocol.NewError("state_unverified", "active guest status is malformed", map[string]any{"cause": parseErr.Error(), "outcome_verified": false})
 	}
-	if !strings.EqualFold(stateValue, "running") {
-		return protocol.NewError("state_unverified", "durable active task has a non-running guest", map[string]any{"status": stateValue, "outcome_verified": false})
+	// A host restart stops every guest because managed instances never
+	// autostart. A verified stopped guest keeps its reservation and lease
+	// evidence, stays available for explicit restart, release or destroy, and
+	// must not fence unrelated admission. Unreadable or transitional native
+	// states still fail closed.
+	if strings.EqualFold(stateValue, "running") || strings.EqualFold(stateValue, "stopped") {
+		return nil
 	}
-	return nil
+	return protocol.NewError("state_unverified", "durable active task has a non-running guest", map[string]any{"status": stateValue, "outcome_verified": false})
 }
 
 // ValidateManagementVMAction re-checks native ownership immediately before a
@@ -3425,8 +3436,21 @@ func (s *Service) restart(ctx context.Context, request protocol.Request) (map[st
 	if s.Guest != nil {
 		workerCtx, cancel := context.WithTimeout(ctx, time.Duration(s.Config.WorkerTimeoutSeconds)*time.Second)
 		defer cancel()
-		if err := s.Guest.Stop(workerCtx, task.InstanceName); err != nil {
-			return nil, protocol.NewError("restart_partial", "guest stop failed", map[string]any{"phase": "native-stop", "cause": err.Error()})
+		nativeState, statusErr := s.Guest.Status(workerCtx, task.InstanceName)
+		if statusErr != nil {
+			return nil, protocol.NewError("restart_partial", "guest status could not be verified", map[string]any{"phase": "native-status", "cause": statusErr.Error()})
+		}
+		stateValue, parseErr := native.ParseStatus(nativeState)
+		if parseErr != nil {
+			return nil, protocol.NewError("restart_partial", "guest status is malformed", map[string]any{"phase": "native-status", "cause": parseErr.Error()})
+		}
+		// A host restart can leave an effective lease on an already stopped
+		// guest; restart then only has to start it. Running and transitional
+		// guests still take the explicit stop path.
+		if !strings.EqualFold(stateValue, "stopped") {
+			if err := s.Guest.Stop(workerCtx, task.InstanceName); err != nil {
+				return nil, protocol.NewError("restart_partial", "guest stop failed", map[string]any{"phase": "native-stop", "cause": err.Error()})
+			}
 		}
 		if err := s.Guest.Start(workerCtx, task.InstanceName); err != nil {
 			return nil, protocol.NewError("restart_partial", "guest start failed", map[string]any{"phase": "native-start", "cause": err.Error()})
