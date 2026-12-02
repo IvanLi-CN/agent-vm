@@ -105,6 +105,7 @@ type startupGuest struct {
 	initEntered         chan<- struct{}
 	initRelease         <-chan struct{}
 	stopErr             error
+	stopCalls           int
 	deleteErr           error
 	deviceSets          []string
 }
@@ -184,7 +185,10 @@ func (guest *startupGuest) DeviceAdd(context.Context, string, string, string, ma
 }
 func (guest *startupGuest) DeviceRemove(context.Context, string, string) error { return nil }
 func (guest *startupGuest) Start(context.Context, string) error                { guest.startCalls++; return nil }
-func (guest *startupGuest) Stop(context.Context, string) error                 { return guest.stopErr }
+func (guest *startupGuest) Stop(context.Context, string) error {
+	guest.stopCalls++
+	return guest.stopErr
+}
 func (guest *startupGuest) Delete(context.Context, string) error {
 	guest.deleteCalls++
 	return guest.deleteErr
@@ -3356,6 +3360,50 @@ func TestResidentServiceRefusesAdmissionBeforeStartupReconcile(t *testing.T) {
 	}
 }
 
+// A host power loss stops every guest because managed instances never
+// autostart. Reboot recovery must skip a pinned task instead of failing
+// admission for it; the owner restarts the stopped guest explicitly.
+func TestStartupReconcileSkipsPinnedGuestStateVerification(t *testing.T) {
+	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "pinned-recovery.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC)
+	lease := nowString(now.Add(-time.Hour))
+	task := state.Task{
+		TaskID: "pinned-task", SessionID: "pinned-session", Generation: 1, State: stateActive,
+		InstanceName: "agent-vm-pinned-task", VMIP: stringPointer("10.20.0.200"), LeaseExpiresAt: &lease,
+		CreatedAt: nowString(now), UpdatedAt: nowString(now), ImageFingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`, ResourceReservationJSON: `{}`,
+	}
+	if err := store.InsertTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := store.PinTaskIf(ctx, task.TaskID, state.TaskCondition{Generation: &task.Generation, States: []string{stateActive}}, nowString(now), "awaiting owner restart after host power loss")
+	if err != nil || !pinned {
+		t.Fatalf("pin result = %v, err = %v", pinned, err)
+	}
+	guest := &startupGuest{
+		status:    "Stopped",
+		statusErr: errors.New("incus unavailable"),
+		config: map[string]any{
+			"config": map[string]any{
+				"user.agent-vm.managed": "native-v1", "user.agent-vm.task": task.TaskID,
+				"user.agent-vm.session": task.SessionID, "user.agent-vm.generation": "1",
+			},
+			"devices": map[string]any{}, "expanded_devices": map[string]any{},
+		},
+	}
+	cfg := config.Defaults()
+	cfg.StateDB = store.Path()
+	service := New(store, cfg, Options{Guest: guest, Resident: true, Clock: func() time.Time { return now }})
+	if err := service.StartupReconcile(ctx); err != nil {
+		t.Fatalf("startup reconcile probed pinned guest state = %v", err)
+	}
+}
+
 func TestStartupReconcileRecoversOneSavedPendingOperation(t *testing.T) {
 	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
 	if err != nil {
@@ -4798,8 +4846,63 @@ func TestStartupReconcileVerifiesDurableActiveGuest(t *testing.T) {
 	}
 	guest.status = "Stopped"
 	service = New(store, config.Defaults(), Options{Guest: guest, Resident: true, Clock: func() time.Time { return now }})
-	if control := protocol.AsError(service.StartupReconcile(context.Background())); control.Code != "startup_reconcile_required" {
-		t.Fatalf("stopped active guest error = %#v", control)
+	// A host restart stops every guest because managed instances never
+	// autostart. The verified stopped state keeps its reservation and stays
+	// available for restart or release without fencing unrelated admission.
+	if err := service.StartupReconcile(context.Background()); err != nil {
+		t.Fatalf("stopped active guest reconcile = %v", err)
+	}
+	guest.status = "Starting"
+	service = New(store, config.Defaults(), Options{Guest: guest, Resident: true, Clock: func() time.Time { return now }})
+	if control := protocol.AsError(service.StartupReconcile(context.Background())); control == nil || control.Code != "startup_reconcile_required" {
+		t.Fatalf("transitional active guest error = %#v", control)
+	}
+	unreadable := &startupGuest{statusErr: errors.New("incus unavailable"), config: guest.config}
+	service = New(store, config.Defaults(), Options{Guest: unreadable, Resident: true, Clock: func() time.Time { return now }})
+	if control := protocol.AsError(service.StartupReconcile(context.Background())); control == nil || control.Code != "startup_reconcile_required" {
+		t.Fatalf("unreadable active guest error = %#v", control)
+	}
+}
+
+func TestRestartStartsVerifiedStoppedGuest(t *testing.T) {
+	now := time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		nativeStatus string
+		wantStops    int
+	}{
+		{nativeStatus: "Stopped"},
+		{nativeStatus: "Running", wantStops: 1},
+	} {
+		t.Run(tc.nativeStatus, func(t *testing.T) {
+			store, err := state.OpenForTest(filepath.Join(t.TempDir(), "restart.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			lease := nowString(now.Add(time.Hour))
+			task := state.Task{
+				TaskID: "restart-task", SessionID: "restart-session", Generation: 1, State: stateActive,
+				InstanceName: "agent-vm-restart-task", VMIP: stringPointer("10.20.0.202"), LeaseExpiresAt: &lease,
+				CreatedAt: nowString(now), UpdatedAt: nowString(now), ImageFingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`, ResourceReservationJSON: `{}`,
+			}
+			if err := store.InsertTask(context.Background(), task); err != nil {
+				t.Fatal(err)
+			}
+			guest := &startupGuest{status: tc.nativeStatus}
+			cfg := config.Defaults()
+			cfg.StateDB = store.Path()
+			service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }})
+			if _, err := service.Dispatch(context.Background(), protocol.Request{
+				"protocol": protocol.Version, "action": "restart", "session_id": "restart-session",
+				"generation": int64(1), "operation_id": "restart-op",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if guest.stopCalls != tc.wantStops || guest.startCalls != 1 {
+				t.Fatalf("restart native calls: stop=%d start=%d", guest.stopCalls, guest.startCalls)
+			}
+		})
 	}
 }
 
