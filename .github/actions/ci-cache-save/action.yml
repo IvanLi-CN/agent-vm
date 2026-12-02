@@ -19,7 +19,7 @@ runs:
       run: python3 -c 'import time; print("at=" + str(time.time()))' >> "$GITHUB_OUTPUT"
     - id: module
       if: ${{ inputs.publish == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !fromJSON(inputs.state).caches.module.hit && inputs.role == 'portable' }}
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ fromJSON(inputs.state).caches.module.path }}
         key: ${{ fromJSON(inputs.state).caches.module.key }}
@@ -29,7 +29,7 @@ runs:
       run: python3 -c 'import time; print("at=" + str(time.time()))' >> "$GITHUB_OUTPUT"
     - id: build
       if: ${{ inputs.publish == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !fromJSON(inputs.state).caches.build.hit }}
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ fromJSON(inputs.state).caches.build.path }}
         key: ${{ fromJSON(inputs.state).caches.build.key }}
@@ -39,7 +39,7 @@ runs:
       run: python3 -c 'import time; print("at=" + str(time.time()))' >> "$GITHUB_OUTPUT"
     - id: bun
       if: ${{ inputs.publish == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && !fromJSON(inputs.state).caches.bun.hit && inputs.role == 'portable' }}
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ fromJSON(inputs.state).caches.bun.path }}
         key: ${{ fromJSON(inputs.state).caches.bun.key }}

@@ -20,7 +20,7 @@ runs:
         LOCK_HASH: ${{ hashFiles('bun.lock') }}
       run: python3 bin/ci_cache.py plan
     - id: module
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ fromJSON(steps.plan.outputs.state).caches.module.path }}
         key: ${{ fromJSON(steps.plan.outputs.state).caches.module.key }}
@@ -29,7 +29,7 @@ runs:
       shell: bash
       run: python3 -c 'import time; print("at=" + str(time.time()))' >> "$GITHUB_OUTPUT"
     - id: build
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ fromJSON(steps.plan.outputs.state).caches.build.path }}
         key: ${{ fromJSON(steps.plan.outputs.state).caches.build.key }}
@@ -38,7 +38,7 @@ runs:
       shell: bash
       run: python3 -c 'import time; print("at=" + str(time.time()))' >> "$GITHUB_OUTPUT"
     - id: bun
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ fromJSON(steps.plan.outputs.state).caches.bun.path }}
         key: ${{ fromJSON(steps.plan.outputs.state).caches.bun.key }}
