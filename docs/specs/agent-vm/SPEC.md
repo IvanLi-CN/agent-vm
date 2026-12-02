@@ -254,6 +254,12 @@ VM 保留必须是独立于租约的持久保护状态，只在任务为 `active
 
 维护游标必须通过不推进业务纪元的写入路径持久化，且写入相同内容时不得产生实际写入。业务元数据、任务、操作日志、审计和授权行仍必须推进各自纪元。轮次真正改变了扫描位置、重试状态或错误标记时必须持久化；失败轮次必须保存其退避截止时间，重启后仍按有界重试时间表执行。
 
+### REQ-AGENT-VM-039 - 重启恢复的准入边界
+
+控制进程重启后的 resident 核对必须区分“已确认的不可用”和“无法核对”。active task 的 native ownership 与代次匹配、且状态确认为 `Stopped` 时，必须保持 `guest_available=false` 和 unavailable 语义，允许 owner 显式 `restart`、`release` 或 `destroy`，但不得因此关闭无关 admission，也不得推断为 OOM 或自动启动来宾。pinned task 按 [REQ-AGENT-VM-036](#req-agent-vm-036---vm-保留与租约区间)跳过重启核对。native 身份不匹配、状态不可读、格式错误或处于 `Starting`、`Stopping` 等未稳定状态时，准入必须保持关闭。
+
+显式 `restart` 在 guest 已确认 `Stopped` 时只执行启动，不得先发出会失败的 stop。
+
 ## 同步与取回
 
 TypeScript/Bun 同步助手将受 Git 跟踪且未忽略的工作树文件传输到所属来宾源码目录，只原子替换助手拥有的内容。Git 文件选择、清单和原生文件系统访问必须保留路径字节、符号链接目标、权限和哈希；不支持的本地根路径表示必须明确失败。传输前拒绝子模块、符号链接父目录、保留的归属文件名和不安全名称。来宾事务是内存中的 Bun 操作，受受管镜像运行时、原生前置条件和外部执行期限保护；缺少 Bun 或原子操作能力时必须拒绝继续。原生锁、独占准备、基线身份比较、fsync 和原子目录交换，在冲突与失败时必须保留当前源码及相邻结果。提交结果不确定时，保留源码标记和准确恢复记录，返回退出码 75，不得推断已经回滚。[CLI 合同](contracts/cli.md#source-synchronization-transaction)定义执行边界、归属和恢复。导出直接向调用方流式发送 tar 归档，不创建服务端归档。
@@ -320,6 +326,8 @@ TypeScript/Bun 同步助手将受 Git 跟踪且未忽略的工作树文件传输
 - `VER-AGENT-VM-037` 覆盖: `REQ-AGENT-VM-037`，通过[验收实例回收 ADR](../../adr/0060-agent-vm-verification-instance-reclaim.md)、`InitVerification` 原生参数与执行模式回归、清单解析的未归属与损坏用例、镜像存储围栏、最小年龄、单轮上限和节流窗口的生命周期回归，以及隔离 Incus 中镜像验收完成后实例消失的原生验收。
 
 - `VER-AGENT-VM-038` 覆盖: `REQ-AGENT-VM-038`，通过[调度簿记与业务纪元 ADR](../../adr/0061-agent-vm-scheduler-bookkeeping-epoch.md)、维护游标写入路径的纪元回归、空闲轮次不重写游标的生命周期回归、扫描前移仍必须持久化的回归，以及既有维护恢复与重试时间表测试。
+
+- `VER-AGENT-VM-039` 覆盖: `REQ-AGENT-VM-039`，通过生命周期恢复回归验证 pinned 跳过、verified `Stopped` 不阻断无关准入、未读/过渡态仍 fail-closed，以及已停止 guest 的 `restart` 不执行 stop。
 
 ## 视觉证据
 

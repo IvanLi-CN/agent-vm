@@ -204,6 +204,11 @@ Transport timeout 或 `outcome: pending` 表示 native effect 不确定，绝不
   带 stopped 或未经验证 guest 的 effective lease 属于 unavailable；
   不得推断为 OOM，也不得自动 restart。
 
+  宿主机重启后，ownership 与代次已核对且状态确认为 `Stopped` 的 active guest 保持 unavailable（`guest_available=false`），
+  由 owner 显式 `restart`、`release` 或 `destroy`；它不单独关闭无关 admission。
+  pinned task 按[VM 保留 ADR](../../adr/0056-agent-vm-vm-hold-and-lease-bands.md)跳过重启核对。
+  native 身份不匹配、状态不可读或处于过渡态时仍属于 stop condition，准入必须保持关闭。
+
 ### 重新开放 admission
 
 只有在目标 control environment 观测到以下全部条件后，才能恢复 admission：
