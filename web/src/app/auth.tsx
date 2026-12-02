@@ -13,6 +13,7 @@ import {
 import type { ManagementSession } from "./types";
 import { Button, Panel } from "../components/ui";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { ProductWordmark } from "../components/ProductWordmark";
 import { changeLocale } from "./i18n";
 import { PublicHomePage } from "../pages/PublicHomePage";
 
@@ -143,7 +144,7 @@ function AuthErrorLayout({ titleKey, descriptionKey, loginLabelKey, loginHref, r
   return <div className="auth-page" data-testid="auth-error-layout">
     <header className="auth-page-header">
       <div className="auth-page-header-inner">
-        <div className="auth-page-brand"><div className="auth-page-brand-mark" aria-hidden="true">A</div><div><strong>{t("product")}</strong><span>{t("productSub")}</span></div></div>
+        <div className="auth-page-brand"><img className="auth-page-brand-mark auth-page-brand-mark-light" src="/agent-vm-mark.svg?v=3" alt="" width={40} height={40} /><img className="auth-page-brand-mark auth-page-brand-mark-dark" src="/agent-vm-mark-inverse.svg?v=3" alt="" width={40} height={40} /><div><strong><ProductWordmark /></strong><span>{t("productSub")}</span></div></div>
         <div className="auth-page-header-actions">
           {loginHref && loginLabelKey ? <a className="ui-button ui-button-secondary auth-login-link" href={loginHref}><LogIn aria-hidden="true" /><span>{t(loginLabelKey)}</span></a> : null}
           {retry ? <Button variant="ghost" onClick={retry}>{t("common.retry")}</Button> : null}

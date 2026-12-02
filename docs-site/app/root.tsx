@@ -7,6 +7,9 @@ import { pageTree } from './page-tree';
 import './style.css';
 
 export const meta = () => [{ title: 'Agent VM 文档' }];
+export const links = () => [
+  { rel: 'icon', type: 'image/svg+xml', href: '/favicon-brand-v2.svg' },
+];
 const translations = {
   'Open Sidebar(sidebar)(aria-label)': '打开文档导航',
   'Close Sidebar(sidebar)(aria-label)': '关闭文档导航',
@@ -26,7 +29,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  return <DocsLayout tree={pageTree} githubUrl="https://github.com/IvanLi-CN/agent-vm" slots={{ themeSwitch: VersionThemeSwitch }} nav={{ title: 'Agent VM 文档', url: '/' }} tabs={false} sidebar={{ defaultOpenLevel: 1, collapsible: false }}><Outlet/></DocsLayout>;
+  return <DocsLayout tree={pageTree} githubUrl="https://github.com/IvanLi-CN/agent-vm" slots={{ themeSwitch: VersionThemeSwitch }} nav={{ title: <span className="docs-brand"><img className="docs-brand-mark-light" src="/agent-vm-mark.svg?v=2" alt="" width={24} height={24} /><img className="docs-brand-mark-dark" src="/agent-vm-mark-inverse.svg?v=2" alt="" width={24} height={24} />Agent VM 文档</span>, url: '/' }} tabs={false} sidebar={{ defaultOpenLevel: 1, collapsible: false }}><Outlet/></DocsLayout>;
 }
 
 function VersionThemeSwitch(props: ThemeSwitchProps) {

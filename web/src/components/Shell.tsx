@@ -7,6 +7,7 @@ import { changeLocale } from "../app/i18n";
 import type { Locale, PageKey } from "../app/types";
 import { ThemeToggle } from "./ThemeToggle";
 import { Button, IconButton } from "./ui";
+import { ProductWordmark } from "./ProductWordmark";
 
 const navItems: Array<{ key: PageKey; icon: typeof Gauge }> = [
   { key: "overview", icon: Gauge },
@@ -49,7 +50,7 @@ export function Shell({ page, onNavigate, children }: { page: PageKey; onNavigat
             : t("shell.signedOut");
   return <div className="app-frame">
     <aside className="sidebar" aria-label={t("product")}>
-      <div className="brand-lockup"><div className="brand-mark" aria-hidden="true">A</div><div><strong>{t("product")}</strong><span>{t("productSub")}</span></div></div>
+      <div className="brand-lockup"><img className="brand-mark brand-mark-light" src="/agent-vm-mark.svg?v=3" alt="" width={32} height={32} /><img className="brand-mark brand-mark-dark" src="/agent-vm-mark-inverse.svg?v=3" alt="" width={32} height={32} /><div><strong><ProductWordmark /></strong><span>{t("productSub")}</span></div></div>
       <div className="nav-heading">{locale === "zh-CN" ? "工作区" : "Workspace"}</div>
       <nav className="primary-nav">
         {navItems.map(({ key, icon: Icon }) => <button className={`nav-item ${page === key ? "is-active" : ""}`} key={key} onClick={() => navigate(key)} aria-current={page === key ? "page" : undefined}><Icon aria-hidden="true" /><span>{t(`nav.${key}`)}</span></button>)}
@@ -58,7 +59,7 @@ export function Shell({ page, onNavigate, children }: { page: PageKey; onNavigat
     </aside>
     <div className="workspace">
       <header className="topbar">
-        <div className="mobile-brand"><div className="brand-mark" aria-hidden="true">A</div><strong>{t("product")}</strong></div>
+        <div className="mobile-brand"><img className="brand-mark brand-mark-light" src="/agent-vm-mark.svg?v=3" alt="" width={32} height={32} /><img className="brand-mark brand-mark-dark" src="/agent-vm-mark-inverse.svg?v=3" alt="" width={32} height={32} /><strong><ProductWordmark /></strong></div>
         <IconButton label={t("shell.openMenu")} className="mobile-menu-button" onClick={() => setMenuOpen(true)}><Menu /></IconButton>
         <div className="topbar-spacer" />
         <div className="topbar-tools">
