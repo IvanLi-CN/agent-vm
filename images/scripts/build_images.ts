@@ -43,7 +43,7 @@ for (const group of ["ubuntu", "docker"]) {
  if (!Object.keys(aptLock[group] ?? {}).length) fail(`missing ${group} package locks`);
  for (const [name, item] of Object.entries(aptLock[group]!)) if (!/^[a-z0-9][a-z0-9+.-]*$/.test(name) || !/^[a-zA-Z0-9.+:~_-]+$/.test(item.version) || !/^[0-9a-f]{64}$/.test(item.sha256)) fail(`invalid APT package lock: ${name}`);
 }
-if (lock.schema !== 1 || lock.architecture !== "amd64" || lock.base.source !== "images:ubuntu/24.04" || !lock.base.require_fingerprint || !/^[0-9a-f]{64}$/.test(lock.base.fingerprint)) fail("a pinned Ubuntu 24.04 amd64 base is required");
+if (lock.schema !== 1 || lock.architecture !== "amd64" || lock.base.source !== "images:ubuntu/noble" || !lock.base.require_fingerprint || !/^[0-9a-f]{64}$/.test(lock.base.fingerprint)) fail("a pinned Ubuntu 24.04 amd64 base is required");
 for (const name of ["bun", "node", "go", "rust", "zulu", "maven"]) {
   const item = lock.downloads[name];
   if (!item || !item.url.startsWith("https://") || !/^[0-9a-f]{64}$/.test(item.sha256)) fail(`download ${name} requires HTTPS and SHA256`);
@@ -160,7 +160,7 @@ async function buildMode(mode: string) {
       let created = false;
       try {
         const local = await incus(["image", "info", lock.base.fingerprint], true, true);
-        await init(local.code ? `images:${lock.base.fingerprint}` : lock.base.fingerprint, name, mode); created = true;
+        await init(local.code ? lock.base.source : lock.base.fingerprint, name, mode); created = true;
         await incus(["start", name]);
         await provision(name, `${header}${buildNetwork}IMAGE_PROFILE=base\napt-get update\ncommand -v python3 >/dev/null || apt-get install -y --no-install-recommends python3=${aptLock.ubuntu!.python3!.version}\npython3 /root/.agent-vm-apt-install.py ubuntu\n${base}\n${docker}\n${runtimeRecord}${readiness}\n${seal}\n`);
         await incus(["stop", name]);
