@@ -691,11 +691,14 @@ svg { flex: none; }
   .demo-inspector-panel-handle-group { width: calc(100% + 32px) !important; margin-right: -16px; margin-left: -16px; }
 }
 
-@media (max-width: 560px) {
-  .auth-page-header { min-height: 64px; padding: 12px 16px 16px; }
+@media (max-width: 620px) {
   .auth-page-header-inner { flex-wrap: wrap; gap: 16px 12px; }
   .auth-page-header-actions { width: 100%; flex-wrap: wrap; justify-content: flex-start; gap: 8px; margin-left: 0; }
   .auth-page-header-actions .auth-login-link { flex: 1 1 100%; justify-content: center; }
+}
+
+@media (max-width: 560px) {
+  .auth-page-header { min-height: 64px; padding: 12px 16px 16px; }
   .auth-page-main { padding: 36px 16px 49px; }
   .auth-page-signal { margin-bottom: 28px; }
   .auth-page-icon { width: 56px; height: 56px; }
