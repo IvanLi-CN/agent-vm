@@ -57,7 +57,7 @@ if "--project" in args:
 with open(os.environ["IMAGE_TEST_LOG"],"a") as f:f.write(json.dumps(args)+"\\n")
 if args[:2]==["image","info"]:
  if args[2]=="images:ubuntu/noble":
-  print(json.dumps({"fingerprint":"a"*64}));sys.exit(0)
+  print("Fingerprint: " + "a"*64);sys.exit(0)
  sys.exit(1)
 if os.environ.get("IMAGE_TEST_FAIL_START")=="1" and args[0]=="start":
  if "unprivileged" in args[1]:time.sleep(0.3)

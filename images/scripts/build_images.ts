@@ -119,10 +119,9 @@ async function verifyPublished(image: string, mode: string, profile: string, rep
 const sourceRevision = process.env.AGENT_VM_IMAGE_SOURCE_REVISION ?? Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
 if (!/^[0-9a-f]{40}$/.test(sourceRevision)) fail("build requires a full source revision");
 const lockSha = createHash("sha256").update(lockText).digest("hex");
-const baseInfo = await incus(["image", "info", lock.base.source, "--format=json"], true, true);
+const baseInfo = await incus(["image", "info", lock.base.source], true, true);
 if (baseInfo.code) fail(`base image lookup failed: ${lock.base.source}`);
-const baseData: unknown = JSON.parse(baseInfo.text);
-const baseFingerprint = typeof baseData === "object" && baseData !== null && "fingerprint" in baseData && typeof baseData.fingerprint === "string" ? baseData.fingerprint : "";
+const baseFingerprint = /^Fingerprint:\s*([0-9a-f]{64})$/m.exec(baseInfo.text)?.[1] ?? "";
 if (!/^[0-9a-f]{64}$/.test(baseFingerprint)) fail("base image digest is invalid");
 function commonAssetName(mode: string) { return `${lock.name}-common-${mode}-amd64`; }
 function commonSumsName(mode: string) { return `${lock.name}-common-${mode}-SHA256SUMS`; }
