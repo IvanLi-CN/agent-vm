@@ -33,7 +33,7 @@ jobs:
     outputs:
       revision: ${{ steps.source.outputs.revision }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source_ref || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
@@ -46,7 +46,7 @@ jobs:
     needs: resolve-source
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-source.outputs.revision }}
       - uses: oven-sh/setup-bun@v2
@@ -68,7 +68,7 @@ jobs:
       matrix:
         variant: [privileged, unprivileged]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-source.outputs.revision }}
       - uses: oven-sh/setup-bun@v2
@@ -96,7 +96,7 @@ jobs:
           sudo iptables -I FORWARD -o avm-build-br -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
       - name: Build common base
         run: sudo env PATH="$PATH" AGENT_VM_IMAGE_NETWORK=avm-build-br AGENT_VM_IMAGE_SOURCE_REVISION="$(git rev-parse HEAD)" bun run images:build -- --base-only --variant "${{ matrix.variant }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: guest-common-base-${{ matrix.variant }}
           path: dist/agent-vm-ubuntu24-common-${{ matrix.variant }}-*
@@ -116,7 +116,7 @@ jobs:
         language: [base, go, rust, java]
         variant: [privileged, unprivileged]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve-source.outputs.revision }}
       - uses: oven-sh/setup-bun@v2
@@ -142,7 +142,7 @@ jobs:
           # Permit only traffic from this disposable build bridge and its replies.
           sudo iptables -I FORWARD -i avm-build-br -j ACCEPT
           sudo iptables -I FORWARD -o avm-build-br -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: guest-common-base-${{ matrix.variant }}
           path: ${{ runner.temp }}/agent-vm-common-base
@@ -155,7 +155,7 @@ jobs:
           cd dist && sha256sum -c agent-vm-ubuntu24-SHA256SUMS
           cd ..
           python3 images/scripts/verify_assets.py --directory dist --source-revision "$(git rev-parse HEAD)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: guest-image-${{ matrix.language }}-${{ matrix.variant }}
           path: dist/agent-vm-ubuntu24-*

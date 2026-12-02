@@ -62,11 +62,11 @@ jobs:
           set -euo pipefail
           test -n "$GH_TOKEN"
           test "$(gh api "repos/${GITHUB_REPOSITORY}/immutable-releases" --jq '.enabled')" = "true"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: guest-image-*
           path: ${{ runner.temp }}/agent-vm-image-input
