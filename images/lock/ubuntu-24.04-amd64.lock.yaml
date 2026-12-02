@@ -3,8 +3,8 @@ name: agent-vm-ubuntu24
 architecture: amd64
 apt_lock_sha256: 106d973c14679aacbd37d53221c9564887b3206cb60a0b3a17de4152047d53f2
 base:
-  source: images:ubuntu/24.04
-  fingerprint: 85def680ab68eb90d94d9fb144eaecad7b275c504334b536f20bdce1d6ce6ff5
+  source: images:ubuntu/noble
+  fingerprint: 3b268bcebcc55cbad43a4c07d097f9b1abbe1381c451fb643e9874782d434ff1
   require_fingerprint: true
 versions:
   bun: "1.4.4"
