@@ -494,6 +494,17 @@ func unstartedWorker(f *scopedFixture) map[string]any {
 	}
 }
 
+// attemptedWorker models a start attempt that left no process identity, the
+// shape WorkerStartFailed records when the spawn itself failed. A first
+// recovery attempt still re-dispatches it; only a later attempt requires
+// pre-spawn evidence.
+func attemptedWorker(f *scopedFixture) map[string]any {
+	return map[string]any{
+		"state": "exited", "start_attempted": true,
+		"finished_at": nowString(f.now.Add(-time.Minute)),
+	}
+}
+
 // A scoped reconciliation that the dispatch refuses deterministically must
 // terminalize the journal row through the maintenance lane and reopen
 // admission. Both refusal codes and both recovery-attempt states are covered,
@@ -503,17 +514,23 @@ func TestMaintenanceTerminalizesRefusedScopedReconcile(t *testing.T) {
 		name             string
 		targetState      string
 		recoveryAttempts bool
+		worker           func(*scopedFixture) map[string]any
 		wantCode         string
 	}{
 		{name: "deleted-target-retried", targetState: "deleted", recoveryAttempts: true, wantCode: "stale_target"},
 		{name: "deleted-target-first-attempt", targetState: "deleted", wantCode: "stale_target"},
 		{name: "absent-target-retried", targetState: stateAbsent, recoveryAttempts: true, wantCode: "task_transition"},
 		{name: "absent-target-first-attempt", targetState: stateAbsent, wantCode: "task_transition"},
+		{name: "attempted-worker-first-attempt", targetState: "deleted", worker: attemptedWorker, wantCode: "stale_target"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := destroyedTargetFixture(t, testCase.targetState)
 			ctx := context.Background()
-			pendingScopedReconcile(t, f, testCase.recoveryAttempts, unstartedWorker(f))
+			worker := unstartedWorker(f)
+			if testCase.worker != nil {
+				worker = testCase.worker(f)
+			}
+			pendingScopedReconcile(t, f, testCase.recoveryAttempts, worker)
 
 			for range 4 {
 				_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
@@ -538,10 +555,10 @@ func TestMaintenanceTerminalizesRefusedScopedReconcile(t *testing.T) {
 	}
 }
 
-// A pending scoped reconciliation whose worker already attempted a start must
-// keep blocking admission: the retry is fenced by the recorded pre-spawn
-// barrier, so a recorded identity (pid, process group, start time) forbids it
-// even when the host cannot confirm the process is still alive.
+// A scoped reconciliation that already spent its first recovery attempt is
+// re-dispatched only on proven pre-spawn evidence. The decision reads the
+// recorded evidence alone -- the explicit start_attempted flag and the absence
+// of a process identity -- never whether the host can still see the process.
 func TestMaintenanceKeepsScopedReconcileFencedWhileWorkerUnresolved(t *testing.T) {
 	for _, testCase := range []struct {
 		name   string
@@ -549,6 +566,7 @@ func TestMaintenanceKeepsScopedReconcileFencedWhileWorkerUnresolved(t *testing.T
 	}{
 		{name: "running-with-recorded-identity", worker: map[string]any{"state": "running", "start_attempted": true, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
 		{name: "starting-with-recorded-identity", worker: map[string]any{"state": "starting", "start_attempted": true, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
+		{name: "pre-spawn-claim-with-recorded-identity", worker: map[string]any{"state": "exited", "start_attempted": false, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := destroyedTargetFixture(t, "deleted")
@@ -567,9 +585,46 @@ func TestMaintenanceKeepsScopedReconcileFencedWhileWorkerUnresolved(t *testing.T
 			if stringValue(operation.Response["outcome"]) != "pending" {
 				t.Fatalf("an attempted worker was resolved speculatively: %#v", operation.Response)
 			}
+			// The scoped row itself must be the unresolved operation, so this
+			// cannot be satisfied by an unrelated fixture row.
+			if err := f.service.ensureMaintenanceOperationResolved(ctx, "scoped-recovery"); err == nil {
+				t.Fatal("scoped row reported resolved while it is still pending")
+			}
 			if err := f.service.maintenanceAdmission(ctx); err == nil {
 				t.Fatal("admission opened while a scoped worker remained unresolved")
 			}
 		})
+	}
+}
+
+// A retry admitted on pre-spawn evidence performs the scoped cleanup and
+// reopens admission: the retry decision only admits the attempt, the dispatch
+// still re-validates the whole target fence itself.
+func TestMaintenanceCompletesAdmittedScopedReconcileRetry(t *testing.T) {
+	f := newScopedFixture(t)
+	ctx := context.Background()
+	pendingScopedReconcile(t, f, true, unstartedWorker(f))
+
+	for range 3 {
+		_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+		f.now = f.now.Add(65 * time.Second)
+	}
+
+	operation, err := f.store.GetOperation(ctx, "scoped-recovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringValue(operation.Response["outcome"]) != "success" {
+		t.Fatalf("admitted scoped retry did not complete: %#v", operation.Response)
+	}
+	acquire, err := f.store.GetOperation(ctx, "pending-target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringValue(acquire.Response["outcome"]) != "error" {
+		t.Fatalf("scoped retry left the target acquire unresolved: %#v", acquire.Response)
+	}
+	if err := f.service.maintenanceAdmission(ctx); err != nil {
+		t.Fatalf("admission stayed closed after a completed scoped retry: %v", err)
 	}
 }
