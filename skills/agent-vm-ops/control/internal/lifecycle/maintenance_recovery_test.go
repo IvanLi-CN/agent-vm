@@ -731,6 +731,7 @@ func TestMaintenanceKeepsPinnedScopedReconcileFencedWithoutPreSpawnEvidence(t *t
 		strip  bool
 	}{
 		{name: "attempted-start-without-identity", worker: map[string]any{"state": "exited", "start_attempted": true}},
+		{name: "identity-without-start-attempt", worker: map[string]any{"state": "exited", "start_attempted": false, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
 		{name: "recorded-worker-identity", worker: map[string]any{"state": "running", "start_attempted": true, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
 		{name: "no-worker-evidence", strip: true},
 	} {
