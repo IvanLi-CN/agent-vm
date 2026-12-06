@@ -20,7 +20,7 @@
 
 先执行不产生变更的 `version`、`config list` 和 `doctor`。确认实际使用的 host、transport、项目标识和认证材料，不要凭 Git remote 或旧配置猜目标。HTTPS 控制请求不需要本机 OpenSSH；来宾 SSH 和文件同步则需要各自的工具。
 
-如果 host key、session 或 generation 不匹配，停止后续写入并重新获取 `ssh-info`。如果控制端返回 `stale_target`，以诊断中的 lease、generation 和 retry condition 为准，不能覆盖另一个有效租约。
+如果 host key、session 或 generation 不匹配，停止后续写入并重新获取 `ssh-info`。如果控制端返回 `stale_target`，以诊断中的 lease、generation 和 retry condition 为准，不能覆盖另一个有效租约；诊断的 `recovery_blocker` 是 `pending_acquire_settled` 时，说明被引用的 acquire 已被其他路径终结，这次 scoped 对账不会重新可行（被 `pin` 冻结的会话也一样），不需要重试，也不要手工改写 state database。
 
 ## 生命周期和未知结果
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/protocol"
+	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/state"
 )
 
 // reconcileSession deliberately does not call the global reconciler, recover a
@@ -51,8 +52,26 @@ func (s *Service) reconcileSession(ctx context.Context, request protocol.Request
 		if err != nil {
 			return nil, s.sqliteError(err)
 		}
-		if pending == nil || pending.Action != "acquire" || pending.SessionID == nil || *pending.SessionID != task.SessionID || !acquireOperationMatchesTask(*pending, task) || stringValue(pending.Response["outcome"]) != "pending" || s.operationActive(pendingID) {
-			return nil, protocol.NewError("operation_unverified", "target is not an inactive pending acquire of this exact task generation", nil)
+		if s.operationActive(pendingID) {
+			return nil, protocol.NewError("operation_unverified", "target acquire is still running and cannot be reconciled", map[string]any{"operation_id": pendingID})
+		}
+		if !inactivePendingAcquire(pending, task) {
+			// The referenced journal row is immutable, so a settled or missing
+			// acquire can never become reconcilable again. Only a scoped
+			// operation whose own worker proves native work never started may
+			// terminalize on that refusal; everything else stays fail-closed.
+			if !s.scopedPreSpawnEvidence(ctx, stringValue(request["operation_id"])) {
+				return nil, protocol.NewError("operation_unverified", "target acquire is settled or missing while the scoped pre-spawn state is unverified", map[string]any{"operation_id": pendingID})
+			}
+			return nil, protocol.NewError("stale_target", "target acquire is already settled; this scoped reconciliation can never apply", map[string]any{
+				"diagnosis": map[string]any{
+					"recovery_allowed": false,
+					"recovery_blocker": "pending_acquire_settled",
+					"task_id":          task.TaskID,
+					"session_id":       task.SessionID,
+					"generation":       task.Generation,
+				},
+			})
 		}
 		saved, savedOK := pending.Response["_request"].(map[string]any)
 		digest, digestErr := protocol.Digest(protocol.Request(saved))
@@ -148,4 +167,27 @@ func verifiedUnstartedWorker(worker map[string]any) bool {
 	_, group := worker["process_group"]
 	_, start := worker["start_time"]
 	return (state == "starting" || state == "exited") && explicit && !attempted && !pid && !group && !start
+}
+
+// inactivePendingAcquire reports whether the referenced operation is still an
+// inactive pending acquire of this exact task generation. A journal row that
+// fails this test is settled for good: operation identity, session, generation
+// binding and recorded outcome are immutable.
+func inactivePendingAcquire(pending *state.Operation, task *state.Task) bool {
+	return pending != nil && pending.Action == "acquire" && pending.SessionID != nil && *pending.SessionID == task.SessionID && acquireOperationMatchesTask(*pending, task) && stringValue(pending.Response["outcome"]) == "pending"
+}
+
+// scopedPreSpawnEvidence proves this scoped operation never crossed the native
+// barrier, so terminalizing its journal row on a deterministic refusal cannot
+// mask a native effect. Any read failure or missing evidence stays fail-closed.
+func (s *Service) scopedPreSpawnEvidence(ctx context.Context, operationID string) bool {
+	if operationID == "" {
+		return false
+	}
+	operation, err := s.Store.GetOperation(ctx, operationID)
+	if err != nil || operation == nil {
+		return false
+	}
+	worker, ok := operation.Response["worker"].(map[string]any)
+	return ok && verifiedUnstartedWorker(worker)
 }

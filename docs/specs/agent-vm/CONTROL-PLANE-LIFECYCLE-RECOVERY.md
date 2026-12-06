@@ -57,6 +57,8 @@ cached ── acquire ──> preparing ── native verified ──> active
 
 写入操作被 native barrier 之前的目标围栏确定性拒绝时（例如目标 task 已不存在导致的 `stale_target`、状态已不在 `active|preparing|closing` 的 `task_transition`，或 lease 未到期的 `stale_target`），控制面必须把该 row 终结为 `error` 并保留拒绝证据，不能因为缺少 native 结果就永久保持 `pending`。判定「确定」的前提是错误本身没有声明不确定证据：带 `outcome_verified=false` 或已知 uncertain phase 的错误仍然必须保持 `pending`/`unknown`，不允许据此终结为 `error`。同样位于 native barrier 之前、但无法排除 native effect 或无法证实持久身份的拒绝（`operation_unverified`、`state_unverified`、`ownership_mismatch`、`native_unavailable`）必须继续保持 `pending` 并阻止准入，由运维者先解决被指明的阻塞对象。一条无法收敛的 pending row 会持续关闭新准入，因此可终结的确定性拒绝不得被误留为 pending，也不得反过来为了开准入而终结无法证实的 row。
 
+`pending_operation_id` 指向的 acquire 已被其他路径终结（或根本不存在）时，判定同样确定：被引用的 journal row 不可再变，被 `pin` 冻结在 `active` 的会话也不会让这次 scoped 对账重新可行，因此 `reconcileSession` 必须返回 `stale_target` 并带 `recovery_blocker=pending_acquire_settled` 的诊断，而不是 `operation_unverified`。该判定以上一段的前提为准：只有该 operation 自己记录了「native 工作从未开始」的 worker 证据才允许终结，否则保持 `pending` 并继续阻止准入。
+
 ## Generation 与本地 journal 对账
 
 控制面返回的 `generation`、`state`、`lease_expires_at` 和 `pending_operation_count` 优先于客户端本地缓存。只有在 status 明确证明 task 为 `cached`、没有有效 lease、guest 不可用、pending operation count 为零且该计数完整时，客户端才可标记 local state stale；客户端发现 local generation 小于 server generation 时，也必须标记 local journal stale，保留原始文件供审计，但不得据此发送旧 generation mutation。
@@ -70,6 +72,8 @@ cached ── acquire ──> preparing ── native verified ──> active
 Preview 必须纯只读，不创建 operation intent、local journal、worker intent 或 mutation audit。Apply 必须使用独立 operation ID、持有维护与 session fence，并沿原有 cleanup worker 路径完成证据闭合。
 
 已写入的 `admin-reconcile-session` row 在维护 lane 中的重试规则按恢复尝试次数区分：尚未经历过恢复尝试的行直接重派；已经尝试过的行（`_recovery_attempts > 0`）只有在证明 native 工作从未开始时（`start_attempted` 显式为 false，且不存在 pid、process group 与 start time）才允许以同 operation 重试。两条路径都必须重新执行上面全部目标围栏校验；worker 已尝试启动、身份无法验证或 native 归属未知时必须保持 `pending` 并继续阻止准入。重试被确定性拒绝时按上一节终结为 `error`，使准入能够在一个完整无失败的扫描周期后恢复。取舍与边界见 [ADR 0063](../../adr/0063-agent-vm-refused-journal-operation-terminalizes.md)。
+
+`pin` 会把会话冻结在 `active`，因此「等待任务移动后由 `task_transition` 收敛」这条路径不可用，收敛只能来自 scoped 对账自己的确定性拒绝。会话保持 `active`、lease deadline 已经过去、且被引用的 acquire 已被其他路径终结时，row 按上一节终结为 `error`，pin 与冻结的 lease deadline 都不被改写。运维者也可以对同一会话用新的 operation ID 重试 scoped apply：新 row 会得到同样的确定性拒绝并终结为 `error`，不会留下第二条永久 pending row。
 
 ## 错误与诊断合同
 
