@@ -55,7 +55,7 @@ cached ── acquire ──> preparing ── native verified ──> active
 
 `historical_unknown` 只能表示已保留但尚未完成对账的历史 operation，不能作为当前 session 健康或新 acquire 成功的证据。
 
-写入操作被 native barrier 之前的目标身份与状态围栏确定性拒绝时（例如目标 task 已不存在导致的 `stale_target`，或状态已不在 `active|preparing|closing` 的 `task_transition`），控制面必须把该 row 终结为 `error` 并保留拒绝证据，不能因为缺少 native 结果就永久保持 `pending`。判定「确定」的前提是错误本身没有声明不确定证据：带 `outcome_verified=false` 或已知 uncertain phase 的错误仍然必须保持 `pending`/`unknown`，不允许据此终结为 `error`。同样位于 native barrier 之前、但无法排除 native effect 或无法证实持久身份的拒绝（`operation_unverified`、`state_unverified`、`ownership_mismatch`、`native_unavailable`）必须继续保持 `pending` 并阻止准入，由运维者先解决被指明的阻塞对象。一条无法收敛的 pending row 会持续关闭新准入，因此可终结的确定性拒绝不得被误留为 pending，也不得反过来为了开准入而终结无法证实的 row。
+写入操作被 native barrier 之前的目标围栏确定性拒绝时（例如目标 task 已不存在导致的 `stale_target`、状态已不在 `active|preparing|closing` 的 `task_transition`，或 lease 未到期的 `stale_target`），控制面必须把该 row 终结为 `error` 并保留拒绝证据，不能因为缺少 native 结果就永久保持 `pending`。判定「确定」的前提是错误本身没有声明不确定证据：带 `outcome_verified=false` 或已知 uncertain phase 的错误仍然必须保持 `pending`/`unknown`，不允许据此终结为 `error`。同样位于 native barrier 之前、但无法排除 native effect 或无法证实持久身份的拒绝（`operation_unverified`、`state_unverified`、`ownership_mismatch`、`native_unavailable`）必须继续保持 `pending` 并阻止准入，由运维者先解决被指明的阻塞对象。一条无法收敛的 pending row 会持续关闭新准入，因此可终结的确定性拒绝不得被误留为 pending，也不得反过来为了开准入而终结无法证实的 row。
 
 ## Generation 与本地 journal 对账
 
@@ -69,7 +69,7 @@ cached ── acquire ──> preparing ── native verified ──> active
 
 Preview 必须纯只读，不创建 operation intent、local journal、worker intent 或 mutation audit。Apply 必须使用独立 operation ID、持有维护与 session fence，并沿原有 cleanup worker 路径完成证据闭合。
 
-已写入的 `admin-reconcile-session` row 在维护 lane 中按 worker 证据决定是否重试：只有证明 native 工作从未开始时（`start_attempted` 显式为 false，且不存在 pid、process group 与 start time）才允许同 operation 重试，并重新执行上面全部目标围栏校验；worker 已启动、身份无法验证或 native 归属未知时必须保持 `pending` 并继续阻止准入。重试被确定性拒绝时按上一节终结为 `error`，使准入能够在一个完整无失败的扫描周期后恢复。取舍与边界见 [ADR 0063](../../adr/0063-agent-vm-refused-journal-operation-terminalizes.md)。
+已写入的 `admin-reconcile-session` row 在维护 lane 中的重试规则按恢复尝试次数区分：尚未经历过恢复尝试的行直接重派；已经尝试过的行（`_recovery_attempts > 0`）只有在证明 native 工作从未开始时（`start_attempted` 显式为 false，且不存在 pid、process group 与 start time）才允许以同 operation 重试。两条路径都必须重新执行上面全部目标围栏校验；worker 已尝试启动、身份无法验证或 native 归属未知时必须保持 `pending` 并继续阻止准入。重试被确定性拒绝时按上一节终结为 `error`，使准入能够在一个完整无失败的扫描周期后恢复。取舍与边界见 [ADR 0063](../../adr/0063-agent-vm-refused-journal-operation-terminalizes.md)。
 
 ## 错误与诊断合同
 
