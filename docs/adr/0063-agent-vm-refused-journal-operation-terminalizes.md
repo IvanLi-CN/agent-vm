@@ -13,7 +13,7 @@
 
 净效果是整个控制面的准入被永久关闭，唯一出路是手工编辑 state database——这绕过 journal 合同，并让 `error` 与 `unknown` 的区分失效。
 
-同一类死锁还有一个由 `pin` 触发的残余面（issue #174）：被 pin 的会话保持 `active`，已经过去的冻结 lease deadline 不再触发任何自动转换，于是 `task_transition` 与 `stale_target` 两条确定性拒绝都不可达；剩下唯一的拒绝是「`pending_operation_id` 指向的 acquire 已被其他路径终结」，它同样缺少 native 结果并落进 `uncertain()` 的 `default` 分支，row 永远 `pending`、准入永久关闭，而 pin 语义不允许任务被自动回收。
+同一类死锁还有一个由 `pin` 触发的残余面（issue #174）：被 pin 的会话保持 `active`，已经过去的冻结 lease deadline 不再触发任何自动转换，于是 `task_transition` 与 `stale_target` 两条确定性拒绝都不可达；剩下唯一的拒绝是「`pending_operation_id` 指向的 acquire 已被其他路径终结」，它以 `operation_unverified` 返回，而 `uncertain()` 对该码按不确定处理，因此 row 永远 `pending`、准入永久关闭，而 pin 语义不允许任务被自动回收。
 
 ## 决定
 

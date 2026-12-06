@@ -670,8 +670,10 @@ func TestMaintenanceTerminalizesRefusedScopedReconcileForPinnedSession(t *testin
 		t.Run(testCase.name, func(t *testing.T) {
 			f := newScopedFixture(t)
 			ctx := context.Background()
+			frozen := nowString(f.now.Add(-time.Minute))
 			if !testCase.leasePast {
-				if err := f.store.UpdateTask(ctx, "target", map[string]any{"lease_expires_at": nowString(f.now.Add(time.Hour)), "updated_at": nowString(f.now)}); err != nil {
+				frozen = nowString(f.now.Add(time.Hour))
+				if err := f.store.UpdateTask(ctx, "target", map[string]any{"lease_expires_at": frozen, "updated_at": nowString(f.now)}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -710,8 +712,8 @@ func TestMaintenanceTerminalizesRefusedScopedReconcileForPinnedSession(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			if task.State != stateActive || task.PinnedAt == nil {
-				t.Fatalf("pinned session was not left untouched: %#v", task)
+			if task.State != stateActive || task.PinnedAt == nil || task.LeaseExpiresAt == nil || *task.LeaseExpiresAt != frozen {
+				t.Fatalf("pinned session was not left untouched: %#v, want frozen lease %s", task, frozen)
 			}
 		})
 	}
@@ -724,10 +726,12 @@ func TestMaintenanceTerminalizesRefusedScopedReconcileForPinnedSession(t *testin
 // second permanent pending row behind.
 func TestMaintenanceKeepsPinnedScopedReconcileFencedWithoutPreSpawnEvidence(t *testing.T) {
 	for _, testCase := range []struct {
-		name  string
-		strip bool
+		name   string
+		worker map[string]any
+		strip  bool
 	}{
-		{name: "attempted-start-without-identity"},
+		{name: "attempted-start-without-identity", worker: map[string]any{"state": "exited", "start_attempted": true}},
+		{name: "recorded-worker-identity", worker: map[string]any{"state": "running", "start_attempted": true, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
 		{name: "no-worker-evidence", strip: true},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -736,8 +740,8 @@ func TestMaintenanceKeepsPinnedScopedReconcileFencedWithoutPreSpawnEvidence(t *t
 			settleTargetAcquire(t, f)
 			pinTarget(t, f, "issue 174")
 			worker := unstartedWorker(f)
-			if !testCase.strip {
-				worker["start_attempted"] = true
+			if testCase.worker != nil {
+				worker = testCase.worker
 			}
 			pendingScopedReconcile(t, f, false, worker)
 			if testCase.strip {
@@ -758,6 +762,11 @@ func TestMaintenanceKeepsPinnedScopedReconcileFencedWithoutPreSpawnEvidence(t *t
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Every sub-case must reach the scoped fence itself; a row that was
+			// skipped earlier would make the assertion below vacuous.
+			if _, dispatched := operation.Response["_recovery_attempts"]; !dispatched {
+				t.Fatal("the row never reached the scoped fence, so this sub-case proves nothing")
+			}
 			if stringValue(operation.Response["outcome"]) != "pending" {
 				t.Fatalf("a scoped row without pre-spawn evidence was resolved speculatively: %#v", operation.Response)
 			}
@@ -768,10 +777,9 @@ func TestMaintenanceKeepsPinnedScopedReconcileFencedWithoutPreSpawnEvidence(t *t
 	}
 }
 
-// The operator path is the supported escape for a pinned session: a fresh apply
+// The operator path stays journal-preserving for a pinned session: a fresh apply
 // with its own operation ID records the same deterministic refusal on its own
-// journal row, so no new permanent pending row is created and admission can
-// recover without editing the state database.
+// journal row, so an operator retry never leaves a second permanent pending row.
 func TestPinnedScopedReconcileFreshApplyTerminalizesOperatorRow(t *testing.T) {
 	f := newScopedFixture(t)
 	ctx := context.Background()
@@ -798,6 +806,12 @@ func TestPinnedScopedReconcileFreshApplyTerminalizesOperatorRow(t *testing.T) {
 	if stringValue(operation.Response["outcome"]) != "error" {
 		t.Fatalf("operator row stayed unresolved: %#v", operation.Response)
 	}
+	control, ok := operation.Response["error"].(map[string]any)
+	detail, _ := control["detail"].(map[string]any)
+	diagnosis, _ := detail["diagnosis"].(map[string]any)
+	if !ok || stringValue(control["code"]) != "stale_target" || stringValue(diagnosis["recovery_blocker"]) != "pending_acquire_settled" {
+		t.Fatalf("operator diagnosis = %#v, want stale_target with pending_acquire_settled", operation.Response["error"])
+	}
 	pending, err := f.store.PendingOperations(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -806,5 +820,61 @@ func TestPinnedScopedReconcileFreshApplyTerminalizesOperatorRow(t *testing.T) {
 		if row.Action == "admin-reconcile-session" {
 			t.Fatalf("operator attempt left a pending scoped row behind: %s", row.OperationID)
 		}
+	}
+}
+
+// The referenced acquire row can also be absent entirely: a journal that names
+// an operation which was never claimed. The refusal is the same deterministic
+// one, because a missing row cannot appear later under this identity, and the
+// pinned session still keeps its hold and its frozen lease deadline.
+func TestMaintenanceTerminalizesScopedReconcileWithMissingAcquireRow(t *testing.T) {
+	f := newScopedFixture(t)
+	ctx := context.Background()
+	frozen := nowString(f.now.Add(-time.Minute))
+	settleTargetAcquire(t, f)
+	pinTarget(t, f, "issue 174")
+	request := protocol.Request{
+		"protocol": protocol.Version, "action": "admin-reconcile-session",
+		"session_id": "target", "task_id": "target", "generation": int64(2),
+		"pending_operation_id": "missing-acquire", "apply": true,
+		"operation_id": "scoped-recovery",
+	}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RecordOperation(ctx, "scoped-recovery", "admin-reconcile-session", stringPointer("target"), generationPointer(2, true), map[string]any{
+		"outcome":         "pending",
+		"_request":        map[string]any(request),
+		"_request_digest": digest,
+		"worker":          unstartedWorker(f),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 4 {
+		_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+		f.now = f.now.Add(65 * time.Second)
+	}
+
+	operation, err := f.store.GetOperation(ctx, "scoped-recovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, ok := operation.Response["error"].(map[string]any)
+	detail, _ := control["detail"].(map[string]any)
+	diagnosis, _ := detail["diagnosis"].(map[string]any)
+	if stringValue(operation.Response["outcome"]) != "error" || !ok || stringValue(control["code"]) != "stale_target" || stringValue(diagnosis["recovery_blocker"]) != "pending_acquire_settled" {
+		t.Fatalf("a missing referenced acquire did not terminalize deterministically: %#v", operation.Response)
+	}
+	if err := f.service.maintenanceAdmission(ctx); err != nil {
+		t.Fatalf("admission stayed closed after terminal journal: %v", err)
+	}
+	task, err := f.store.GetTask(ctx, map[string]any{"session_id": "target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != stateActive || task.PinnedAt == nil || task.LeaseExpiresAt == nil || *task.LeaseExpiresAt != frozen {
+		t.Fatalf("pinned session was not left untouched: %#v, want frozen lease %s", task, frozen)
 	}
 }

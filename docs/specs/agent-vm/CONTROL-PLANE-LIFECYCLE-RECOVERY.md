@@ -73,13 +73,13 @@ Preview 必须纯只读，不创建 operation intent、local journal、worker in
 
 已写入的 `admin-reconcile-session` row 在维护 lane 中的重试规则按恢复尝试次数区分：尚未经历过恢复尝试的行直接重派；已经尝试过的行（`_recovery_attempts > 0`）只有在证明 native 工作从未开始时（`start_attempted` 显式为 false，且不存在 pid、process group 与 start time）才允许以同 operation 重试。两条路径都必须重新执行上面全部目标围栏校验；worker 已尝试启动、身份无法验证或 native 归属未知时必须保持 `pending` 并继续阻止准入。重试被确定性拒绝时按上一节终结为 `error`，使准入能够在一个完整无失败的扫描周期后恢复。取舍与边界见 [ADR 0063](../../adr/0063-agent-vm-refused-journal-operation-terminalizes.md)。
 
-`pin` 会把会话冻结在 `active`，因此「等待任务移动后由 `task_transition` 收敛」这条路径不可用，收敛只能来自 scoped 对账自己的确定性拒绝。会话保持 `active`、lease deadline 已经过去、且被引用的 acquire 已被其他路径终结时，row 按上一节终结为 `error`，pin 与冻结的 lease deadline 都不被改写。运维者也可以对同一会话用新的 operation ID 重试 scoped apply：新 row 会得到同样的确定性拒绝并终结为 `error`，不会留下第二条永久 pending row。
+`pin` 会把会话冻结在 `active`，因此「等待任务移动后由 `task_transition` 收敛」这条路径不可用，收敛只能来自 scoped 对账自己的确定性拒绝。会话保持 `active`、lease deadline 已经过去、且被引用的 acquire 已被其他路径终结时，row 按上一节终结为 `error`，pin 与冻结的 lease deadline 都不被改写。运维者对同一会话用新的 operation ID 重试 scoped apply 时，新 row 会得到同样的确定性拒绝并终结为 `error`，不会留下第二条永久 pending row。
 
 ## 错误与诊断合同
 
 所有 mutation uncertainty 至少返回 `operation_id`、`session_id`、`task_id`、`generation`、`state`、`lease_expires_at`、`native_status`、`worker`、`outcome_verified`、`recovery_blocker` 和 `next_action`。字段缺失、旧 peer 或 transport timeout 必须标记 `diagnosis_completeness=partial`，不能默认解释为安全成功。
 
-`lease_lost_during_mutation`、`native_effect_unknown`、`lease_unexpired`、`generation_mismatch` 和 `task_already_reconciled` 是不同 blocker，客户端不得把它们合并成同一个 retry 建议。
+`lease_lost_during_mutation`、`native_effect_unknown`、`lease_unexpired`、`pending_acquire_settled`、`generation_mismatch` 和 `task_already_reconciled` 是不同 blocker，客户端不得把它们合并成同一个 retry 建议；`pending_acquire_settled` 表示被引用的 acquire 已终结，这次 scoped 对账不会重新可行，不产生 retry 建议。
 
 ## 验证要求
 
