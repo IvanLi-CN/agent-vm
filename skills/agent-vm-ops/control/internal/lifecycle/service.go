@@ -1375,7 +1375,7 @@ func recoverableOperation(action string) bool {
 }
 
 func recoverableBeforeNativeStart(action string, worker map[string]any) bool {
-	if action != "timer-expire" && action != "timer-reconcile" && action != "timer-age-gc" && action != "port-add" && action != "port-remove" && action != "restart" {
+	if action != "timer-expire" && action != "timer-reconcile" && action != "timer-age-gc" && action != "port-add" && action != "port-remove" && action != "restart" && action != "admin-reconcile-session" {
 		return false
 	}
 	if stringValue(worker["state"]) != "starting" && stringValue(worker["state"]) != "exited" {
@@ -6597,7 +6597,7 @@ func uncertain(err error) bool {
 	switch control.Code {
 	case "acquire_partial", "resize_partial", "restart_partial", "cleanup_incomplete", "operation_unverified", "native_failed":
 		return true
-	case "invalid_request", "missing_session", "generation_mismatch", "lease_expired", "lease_pinned", "already_pinned", "not_pinned", "draining", "maintenance_unhealthy", "permission_denied", "cache_stale", "task_missing", "task_not_active", "resource_pressure", "resource_insufficient", "resource_unverified", "watermarks_unreachable":
+	case "invalid_request", "missing_session", "generation_mismatch", "lease_expired", "lease_pinned", "already_pinned", "not_pinned", "draining", "maintenance_unhealthy", "permission_denied", "cache_stale", "task_missing", "task_not_active", "task_transition", "stale_target", "resource_pressure", "resource_insufficient", "resource_unverified", "watermarks_unreachable":
 		return false
 	default:
 		return true

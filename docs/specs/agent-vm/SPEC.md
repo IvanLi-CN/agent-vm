@@ -228,7 +228,7 @@ Incus 运行环境、域名及 OIDC 注册必须作为明确前置条件；部�
 
 ### REQ-AGENT-VM-033 - 有界维护进展与缓存释放恢复
 
-Reconcile 必须在既有两秒、四条 pending 和十六条 task 的有界预算内公平推进扫描。未知 journal 或单个 task 的失败必须保留并持续报告，但不能永久饿死其他会话的过期清理；游标表示尝试位置，回绕后必须重试未解决对象。维护失败必须持久影响 doctor、admission_ready 与新 acquire/restart 准入；读取、取回、续租、释放和 scheduler 清理保持可用，只有 pending/task 两个扫描均完成无失败周期后才清除故障。已经同代 cached 的 release 必须先验证保存请求、digest、代次、可选 binding、worker/进程组静止、原生 ownership/Stopped、无 lease/预留/端口/proxy，才能保留原 evidence 并终结 journal，不得重放原生 release。手工全局 reconcile 对单个 orphan acquire 的校验失败仍须返回失败，同时允许清理其他会话的已到期任务。
+Reconcile 必须在既有两秒、四条 pending 和十六条 task 的有界预算内公平推进扫描。未知 journal 或单个 task 的失败必须保留并持续报告，但不能永久饿死其他会话的过期清理；游标表示尝试位置，回绕后必须重试未解决对象。维护失败必须持久影响 doctor、admission_ready 与新 acquire/restart 准入；读取、取回、续租、释放和 scheduler 清理保持可用，只有 pending/task 两个扫描均完成无失败周期后才清除故障。native barrier 之前由目标身份与状态围栏产生的确定性拒绝（`stale_target`、`task_transition`）必须终结对应 journal row 为 `error` 并保留拒绝证据，不得因缺少 native 结果而永久保持 `pending`；无法排除 native effect 或无法证实持久身份的拒绝（`operation_unverified`、`state_unverified`、`ownership_mismatch`、`native_unavailable`）必须继续保持 `pending` 并阻止准入。只有证明 native 工作从未开始的 scoped `admin-reconcile-session` 可以在维护周期内以同 operation 重试，且重试必须重新执行完整的目标围栏校验；worker 已启动、身份无法验证或 native 归属未知时必须继续 fail-closed。已经同代 cached 的 release 必须先验证保存请求、digest、代次、可选 binding、worker/进程组静止、原生 ownership/Stopped、无 lease/预留/端口/proxy，才能保留原 evidence 并终结 journal，不得重放原生 release。手工全局 reconcile 对单个 orphan acquire 的校验失败仍须返回失败，同时允许清理其他会话的已到期任务。
 
 ### REQ-AGENT-VM-036 - VM 保留与租约区间
 
@@ -266,7 +266,7 @@ TypeScript/Bun 同步助手将受 Git 跟踪且未忽略的工作树文件传输
 
 ## Verification
 
-- `VER-AGENT-VM-033` 覆盖: `REQ-AGENT-VM-033`，通过 maintenance recovery、cached release、admission health 回归及隔离 Incus 的 scheduler/有效租约保护验证；`TestLegacyTimerRecoveryUsesBoundedTaskPage` 验证旧维护日志只恢复一页任务时，持久故障及扫描周期标志保持不变，新服务实例仍拒绝新准入。
+- `VER-AGENT-VM-033` 覆盖: `REQ-AGENT-VM-033`，通过 maintenance recovery、cached release、admission health 回归及隔离 Incus 的 scheduler/有效租约保护验证；`TestLegacyTimerRecoveryUsesBoundedTaskPage` 验证旧维护日志只恢复一页任务时，持久故障及扫描周期标志保持不变，新服务实例仍拒绝新准入；`TestMaintenanceTerminalizesRefusedScopedReconcile` 在维护 lane 上验证 target 删除与 `state=absent` 两种拒绝码、带与不带恢复次数的四种组合都将 row 终结为 `error` 并恢复准入，`TestMaintenanceKeepsScopedReconcileFencedWhileWorkerUnresolved` 验证 `start_attempted=true` 且已记录 worker 身份的 worker 仍保持 pending 并关闭准入。
 
 - `VER-AGENT-VM-036` 覆盖：`REQ-AGENT-VM-036` 通过[VM 保留与租约区间 ADR](../../adr/0056-agent-vm-vm-hold-and-lease-bands.md)、生命周期到期与维护补偿回归、租约区间边界测试、管理 API 与 Web 销毁确认测试、`vm-hold@1` 能力标记检查及 `bin/test_agent_vm_documentation.py`。
 
@@ -402,6 +402,7 @@ VM 详情观测使用本地 `ui_demo` 的模拟数据取得视觉证据，桌面
 - [镜像验收实例的归属与回收](../../adr/0060-agent-vm-verification-instance-reclaim.md)
 - [调度簿记与业务状态纪元](../../adr/0061-agent-vm-scheduler-bookkeeping-epoch.md)
 - [管理台 per-VM 运行时观测](../../adr/0062-agent-vm-per-vm-runtime-observation.md)
+- [被确定性拒绝的 journal operation 必须终结](../../adr/0063-agent-vm-refused-journal-operation-terminalizes.md)
 
 ## 相关材料
 
