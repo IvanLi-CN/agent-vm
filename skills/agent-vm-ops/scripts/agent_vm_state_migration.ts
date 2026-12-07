@@ -210,7 +210,8 @@ try:
             outcome = response.get("outcome") if isinstance(response, dict) else None
             if outcome not in ("success", "pending", "error"):
                 raise SystemExit(f"operation {operation_id} has unsupported outcome {outcome!r}")
-            if outcome == "pending" or (outcome == "error" and isinstance(response.get("error"), dict) and response["error"].get("code") == "operation_outcome_unknown"):
+            reconciled = response.get("_historical_reconciled") is not None
+            if outcome == "pending" or (not reconciled and outcome == "error" and isinstance(response.get("error"), dict) and response["error"].get("code") == "operation_outcome_unknown"):
                 pending += 1
     if "management_operations" in tables:
         for operation_id, status in connection.execute("SELECT operation_id, status FROM management_operations"):
