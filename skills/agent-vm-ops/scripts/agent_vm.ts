@@ -102,7 +102,9 @@ export async function dispatch(args: Args, client = new Client(), native = inher
   applyHostSelection(selection, client.env);
   if (cmd === "image list") { if (o["session-id"] !== undefined) fail("invalid_request", "image list does not accept --session-id"); return client.request("image-list", { session: null }); }
   if (cmd === "admin metrics") { if (o["session-id"] !== undefined) fail("invalid_request", "admin metrics does not accept --session-id"); return client.request("admin-metrics", { session: null }); }
-  const session = sessionId(o["session-id"], !["doctor", "admin metrics"].includes(cmd), client.env);
+  // Global actions read no session: the control plane requires a session_id only for
+  // session actions, so these commands carry none unless the operator names one.
+  const session = sessionId(o["session-id"], !["doctor", "admin metrics", "admin status", "admin session list", "admin drain status", "admin reconcile", "admin gc", "admin reconcile-history"].includes(cmd), client.env);
   if (session && typeof o.host !== "string" && cmd !== "acquire") {
     try {
       const saved = client.state(session);
@@ -183,7 +185,9 @@ export async function dispatch(args: Args, client = new Client(), native = inher
       try {
         return await client.request("admin-" + action, { session, generation: 0, write: apply, operationId: apply ? o["operation-id"] : undefined, fields: { apply } });
       } catch (error) {
-        throw await attachDiagnosis(error, client, session!, apply ? o["operation-id"] : undefined, !!o.explain);
+        // A global action without a session has no session-scoped diagnosis to read.
+        if (session === null) throw error;
+        throw await attachDiagnosis(error, client, session, apply ? o["operation-id"] : undefined, !!o.explain);
       }
     }
     if (action === "reconcile-history") {
@@ -194,7 +198,9 @@ export async function dispatch(args: Args, client = new Client(), native = inher
       try {
         return await client.request("admin-reconcile-history", { session, generation: 0, write: apply, operationId: apply ? o["operation-id"] : undefined, fields });
       } catch (error) {
-        throw await attachDiagnosis(error, client, session!, apply ? o["operation-id"] : undefined, !!o.explain);
+        // A global action without a session has no session-scoped diagnosis to read.
+        if (session === null) throw error;
+        throw await attachDiagnosis(error, client, session, apply ? o["operation-id"] : undefined, !!o.explain);
       }
     }
     if (action === "status" || action === "session list") return client.request(action === "status" ? "admin-status" : "admin-session-list", { session });

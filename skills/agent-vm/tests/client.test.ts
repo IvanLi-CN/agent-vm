@@ -88,6 +88,29 @@ test("historical unknown cleanup rejects unsafe option sets before any request",
   expect(f.requests).toHaveLength(0);
 });
 
+test("historical unknown cleanup preview needs no session while apply keeps the local journal fence", async () => {
+  const anonymous = fixture();
+  // `delete` rejects a required property, and the fixture types the session id as required.
+  Reflect.deleteProperty(anonymous.env, "AGENT_VM_SESSION_ID");
+  await dispatch(parseArgs(["admin", "reconcile-history", "--operation-ids", "unknown-1", "--reason", "verified"]), anonymous.client);
+  expect(anonymous.requests[0]).toMatchObject({ action: "admin-reconcile-history", operation_ids: ["unknown-1"], reason: "verified", apply: false });
+  expect(anonymous.requests[0].session_id).toBeUndefined();
+  await expect(dispatch(parseArgs(["admin", "reconcile-history", "--operation-ids", "unknown-1", "--reason", "verified", "--apply"]), anonymous.client)).rejects.toMatchObject({ code: "missing_session" });
+  expect(anonymous.requests.filter(request => request.action === "admin-reconcile-history" && request.apply === true)).toHaveLength(0);
+  expect(anonymous.requests).toHaveLength(1);
+});
+
+test("global admin actions need no session while session-owned actions still do", async () => {
+  const anonymous = fixture();
+  // `delete` rejects a required property, and the fixture types the session id as required.
+  Reflect.deleteProperty(anonymous.env, "AGENT_VM_SESSION_ID");
+  for (const argv of [["admin", "status"], ["admin", "session", "list"], ["admin", "drain", "status"], ["admin", "reconcile"], ["admin", "gc"], ["admin", "reconcile-history", "--operation-ids", "unknown-1", "--reason", "verified"]]) await dispatch(parseArgs(argv), anonymous.client);
+  expect(anonymous.requests.map(request => request.action)).toEqual(["admin-status", "admin-session-list", "drain-status", "admin-reconcile", "admin-gc", "admin-reconcile-history"]);
+  expect(anonymous.requests.filter(request => request.session_id !== undefined)).toEqual([]);
+  for (const argv of [["status"], ["admin", "drain", "enter"], ["admin", "reconcile", "--apply"], ["renew"]]) await expect(dispatch(parseArgs(argv), anonymous.client)).rejects.toMatchObject({ code: "missing_session" });
+  expect(anonymous.requests).toHaveLength(6);
+});
+
 test("remote matching error envelope is rendered once and keeps non-JSON diagnostics", async () => {
   const f = fixture(); f.state();
   f.handler = r => r.action === "renew" ? result("", 2, json({ ...r, ok: false, error: { code: "draining", message: "drain" } }) + "\nwarning: bounded peer diagnostic\n") : result(response(r));
