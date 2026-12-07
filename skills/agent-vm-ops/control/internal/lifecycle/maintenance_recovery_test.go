@@ -1021,8 +1021,13 @@ func TestMaintenanceKeepsUnrecordedWorkerStartFenced(t *testing.T) {
 			f := unrecordedStartFixture(t, testCase.worker, testCase.resident, testCase.quiescent, testCase.quiescenceErr)
 			ctx := context.Background()
 
-			for range 3 {
-				_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+			// The unproven start must be what fails the round, not an unrelated
+			// maintenance error, so the first attempt is asserted as well.
+			for attempt := range 3 {
+				roundErr := f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+				if attempt == 0 && (roundErr == nil || protocol.AsError(roundErr).Code != "state_unverified") {
+					t.Fatalf("maintenance did not report the unproven start: %v", roundErr)
+				}
 				f.now = f.now.Add(65 * time.Second)
 			}
 
@@ -1132,40 +1137,76 @@ func TestUnrecordedWorkerStartRecoveryEvidence(t *testing.T) {
 	}
 }
 
-// A destroy row keeps its own rearm path: on a quiescent host whose target is
-// not deleting, it stays fenced instead of taking the terminal write.
+// A destroy row keeps its own rearm path: the terminal recovery never claims it,
+// and at its own startup boundary the target-state guard is what rejects the
+// row -- not an unreachable fence.
 func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		fence string
+	}{
+		{name: "startup-boundary-reaches-the-rearm-guards", fence: "startup"},
+		{name: "maintenance-boundary-never-claims-destroy", fence: "maintenance"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			f := unrecordedStartFixture(t, allowedStartWorker, true, true, nil)
+			ctx := context.Background()
+			if testCase.fence == "startup" {
+				ctx = context.WithValue(ctx, startupRecoveryFenceContextKey{}, true)
+			} else {
+				ctx = context.WithValue(ctx, maintenanceRecoveryFenceContextKey{}, true)
+			}
+			if err := f.store.SetMeta(ctx, "draining", "1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.SetMeta(ctx, "drain_owner", "release-fixture"); err != nil {
+				t.Fatal(err)
+			}
+			request := protocol.Request{"protocol": protocol.Version, "action": "destroy", "session_id": "target", "generation": int64(2), "operation_id": "stuck-destroy"}
+			digest, err := protocol.Digest(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.RecordOperation(ctx, "stuck-destroy", "destroy", stringPointer("target"), generationPointer(2, true), map[string]any{
+				"outcome":         "pending",
+				"_request":        map[string]any(request),
+				"_request_digest": digest,
+				"worker":          allowedStartWorker(f),
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			err = f.service.reconcilePendingWorker(ctx, "stuck-destroy")
+			if err == nil || protocol.AsError(err).Code != "state_unverified" {
+				t.Fatalf("destroy start recovery = %v, want state_unverified", err)
+			}
+			operation, err := f.store.GetOperation(ctx, "stuck-destroy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stringValue(operation.Response["outcome"]) != "pending" {
+				t.Fatalf("the destroy rearm path was bypassed: %#v", operation.Response)
+			}
+		})
+	}
+}
+
+// The documented startup boundary closes the row through its own wiring, not
+// only through the leaf reconciler the evidence test drives directly.
+func TestStartupReconcileTerminalizesUnrecordedWorkerStart(t *testing.T) {
 	f := unrecordedStartFixture(t, allowedStartWorker, true, true, nil)
-	ctx := context.WithValue(context.Background(), maintenanceRecoveryFenceContextKey{}, true)
-	if err := f.store.SetMeta(ctx, "draining", "1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.SetMeta(ctx, "drain_owner", "release-fixture"); err != nil {
-		t.Fatal(err)
-	}
-	request := protocol.Request{"protocol": protocol.Version, "action": "destroy", "session_id": "target", "generation": int64(2), "operation_id": "stuck-destroy"}
-	digest, err := protocol.Digest(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.RecordOperation(ctx, "stuck-destroy", "destroy", stringPointer("target"), generationPointer(2, true), map[string]any{
-		"outcome":         "pending",
-		"_request":        map[string]any(request),
-		"_request_digest": digest,
-		"worker":          allowedStartWorker(f),
-	}); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+
+	if err := f.service.StartupReconcile(ctx); err != nil {
+		t.Fatalf("startup recovery failed: %v", err)
 	}
 
-	err = f.service.reconcilePendingWorker(ctx, "stuck-destroy")
-	if err == nil || protocol.AsError(err).Code != "state_unverified" {
-		t.Fatalf("destroy start recovery = %v, want state_unverified", err)
-	}
-	operation, err := f.store.GetOperation(ctx, "stuck-destroy")
+	operation, err := f.store.GetOperation(ctx, "pending-target")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stringValue(operation.Response["outcome"]) != "pending" {
-		t.Fatalf("the destroy rearm path was bypassed: %#v", operation.Response)
+	control, ok := operation.Response["error"].(map[string]any)
+	if stringValue(operation.Response["outcome"]) != "error" || !ok || stringValue(control["code"]) != "operation_outcome_unknown" {
+		t.Fatalf("startup recovery left the row unresolved: %#v", operation.Response)
 	}
 }
