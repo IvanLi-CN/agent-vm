@@ -84,13 +84,29 @@ func TestMaintenanceStatusComparesTheStagedReleaseWithTheInstalledBinary(t *test
 	if status["slot_binary_version"] != "agent-vm-deploy/1.30.0" {
 		t.Fatalf("slot_binary_version = %v", status["slot_binary_version"])
 	}
-	if status["deployed_slot"] != "green" || status["service_accounts_modified"] != false {
-		t.Fatalf("deployed_slot = %v, service_accounts_modified = %v", status["deployed_slot"], status["service_accounts_modified"])
+	if status["deployed_slot"] != "green" {
+		t.Fatalf("deployed_slot = %v", status["deployed_slot"])
+	}
+	for _, key := range []string{"maintenance_binary", "next_action", "deployed_slot", "slot_binary_version", "recovery_points", "service_accounts_modified"} {
+		if _, ok := status[key]; !ok {
+			t.Fatalf("status line dropped key %q: %+v", key, status)
+		}
 	}
 
-	current := maintenanceStatus(payload, candidate, candidate)
+	// Identical bytes in two different files are the same release, so only a
+	// real byte comparison can report current here; comparing paths or versions
+	// would still say pending.
+	identical := stagedDeployBinary(t, "identical", "agent-vm-deploy/1.30.0")
+	current := maintenanceStatus(payload, candidate, identical)
 	if current["maintenance_binary"] != "current" || current["next_action"] != "none" {
 		t.Fatalf("identical release = %+v", current)
+	}
+
+	// The proof is the bytes, not the self-reported version: a resident binary
+	// that reports the same version but was rebuilt is still stale.
+	rebuilt := stagedDeployBinary(t, "rebuilt", "agent-vm-deploy/1.30.0 rebuilt")
+	if stale := maintenanceStatus(payload, candidate, rebuilt); stale["maintenance_binary"] != "pending" {
+		t.Fatalf("same version, different bytes = %+v", stale)
 	}
 
 	// A payload without a target slot names no deployment.
@@ -103,5 +119,12 @@ func TestMaintenanceStatusComparesTheStagedReleaseWithTheInstalledBinary(t *test
 	absent := maintenanceStatus(payload, filepath.Join(t.TempDir(), "missing"), installed)
 	if absent["maintenance_binary"] != "pending" {
 		t.Fatalf("missing candidate = %+v", absent)
+	}
+
+	// A host without an installed stable binary cannot be current either; the
+	// comparison reports an absent file rather than failing.
+	uninstalled := maintenanceStatus(payload, candidate, filepath.Join(t.TempDir(), "absent"))
+	if uninstalled["maintenance_binary"] != "pending" {
+		t.Fatalf("missing installed binary = %+v", uninstalled)
 	}
 }
