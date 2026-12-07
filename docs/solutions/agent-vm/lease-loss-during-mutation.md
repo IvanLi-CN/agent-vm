@@ -30,7 +30,9 @@ related_specs: [docs/specs/agent-vm/CONTROL-PLANE-LIFECYCLE-RECOVERY.md, docs/sp
 | task 已为 `cached`、无 lease、无 pending operation | 已安全收敛 | 不需要 reconcile；后续可由负责人决定重新 acquire。 |
 | generation 或 operation ID 不匹配 | 拒绝恢复 | 重新读取权威 status 和 journal，不能使用旧 ID 猜测。 |
 
-当 `admin-reconcile-session` 的 apply 与已完成的 destroy 竞争、或目标 task 已经消失时，维护 lane 会自行收敛这条 pending row：native 工作从未开始（`start_attempted=false`、无 pid/process group/start time）的重试会被重新执行，随后被目标围栏确定性拒绝（`stale_target`、`task_transition`）的 row 直接终结为 `error`，准入在一个完整无失败的扫描周期后恢复。维护 lane 只终结这类确定性拒绝：`operation_unverified`、`state_unverified`、`ownership_mismatch`、`native_unavailable` 这些无法排除 native effect 的拒绝，以及已经历过恢复尝试（`_recovery_attempts > 0`）且缺少未启动证据的 worker，都会让 row 保持 `pending` 并继续关闭准入。此时按上表继续只读诊断，先解决被指明的阻塞对象再重试 reconcile；若阻塞来自维护 lane 无法自行解除的 row（例如 worker 已尝试启动但持有方要求重新核对），按[运维手册](../../specs/agent-vm/OPERATIONS.md)的管理员授权核对流程处理，不得手工编辑 journal 或 state database。
+当 `admin-reconcile-session` 的 apply 与已完成的 destroy 竞争、或目标 task 已经消失时，维护 lane 会自行收敛这条 pending row：native 工作从未开始（`start_attempted=false`、无 pid/process group/start time）的重试会被重新执行，随后被目标围栏确定性拒绝（`stale_target`、`task_transition`；已终结或缺失的目标 acquire 同样按 `stale_target` 终结）的 row 直接终结为 `error`，准入在一个完整无失败的扫描周期后恢复。维护 lane 只终结这类确定性拒绝：`operation_unverified`、`state_unverified`、`ownership_mismatch`、`native_unavailable` 这些无法排除 native effect 的拒绝，以及已经历过恢复尝试（`_recovery_attempts > 0`）且缺少未启动证据的 worker，都会让 row 保持 `pending` 并继续关闭准入。此时按上表继续只读诊断，先解决被指明的阻塞对象再重试 reconcile；若阻塞来自维护 lane 无法自行解除的 row（例如 worker 已尝试启动但持有方要求重新核对），按[运维手册](../../specs/agent-vm/OPERATIONS.md)的管理员授权核对流程处理，不得手工编辑 journal 或 state database。
+
+目标会话被 `pin` 冻结时，任务不会离开 `active`，过期清理与 `task_transition` 都不可达，唯一能收敛的路径是 scoped 对账自己的确定性拒绝：被引用的 acquire 已被其他路径终结、且该 operation 自己的 worker 证据证明 native 工作从未开始时，row 终结为 `error`（诊断 `recovery_blocker=pending_acquire_settled`），pin 与冻结的 lease deadline 保持不变，准入在一个完整无失败的扫描周期后恢复。运维者改用新的 operation ID 重试 scoped apply 时，新 row 会得到同样的确定性拒绝并终结为 `error`，不会留下第二条永久 pending row；因此无需重试，也不需要手工改写 state database。
 
 ## 禁止事项
 
