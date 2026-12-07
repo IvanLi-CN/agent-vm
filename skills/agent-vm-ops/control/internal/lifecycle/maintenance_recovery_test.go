@@ -522,6 +522,7 @@ func TestMaintenanceTerminalizesRefusedScopedReconcile(t *testing.T) {
 		{name: "absent-target-retried", targetState: stateAbsent, recoveryAttempts: true, wantCode: "task_transition"},
 		{name: "absent-target-first-attempt", targetState: stateAbsent, wantCode: "task_transition"},
 		{name: "attempted-worker-first-attempt", targetState: "deleted", worker: attemptedWorker, wantCode: "stale_target"},
+		{name: "attempted-worker-retried", targetState: "deleted", recoveryAttempts: true, worker: attemptedWorker, wantCode: "stale_target"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := destroyedTargetFixture(t, testCase.targetState)

@@ -1378,17 +1378,29 @@ func recoverableBeforeNativeStart(action string, worker map[string]any) bool {
 	if action != "timer-expire" && action != "timer-reconcile" && action != "timer-age-gc" && action != "port-add" && action != "port-remove" && action != "restart" && action != "admin-reconcile-session" {
 		return false
 	}
-	if stringValue(worker["state"]) != "starting" && stringValue(worker["state"]) != "exited" {
+	stateValue := stringValue(worker["state"])
+	if stateValue != "starting" && stateValue != "exited" {
 		return false
 	}
 	attempted, explicit := worker["start_attempted"].(bool)
-	if !explicit || attempted {
+	if !explicit {
 		return false
 	}
 	_, hasPID := worker["pid"]
 	_, hasStart := worker["start_time"]
 	_, hasGroup := worker["process_group"]
-	return !hasPID && !hasStart && !hasGroup
+	if hasPID || hasStart || hasGroup {
+		return false
+	}
+	// An allowed start is only retryable once the journal records that the
+	// attempt failed without leaving a process: WorkerStartFailed writes
+	// `exited` with no identity. A row that was still `starting` when the start
+	// was allowed may own a live spawn, so it stays fenced. The recorded
+	// evidence, never a live host probe, decides this.
+	if attempted && stateValue != "exited" {
+		return false
+	}
+	return true
 }
 
 func activationSafeQueuedPort(operation state.Operation) bool {

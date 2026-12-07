@@ -71,7 +71,7 @@ cached ── acquire ──> preparing ── native verified ──> active
 
 Preview 必须纯只读，不创建 operation intent、local journal、worker intent 或 mutation audit。Apply 必须使用独立 operation ID、持有维护与 session fence，并沿原有 cleanup worker 路径完成证据闭合。
 
-已写入的 `admin-reconcile-session` row 在维护 lane 中的重试规则按恢复尝试次数区分：尚未经历过恢复尝试的行直接重派；已经尝试过的行（`_recovery_attempts > 0`）只有在证明 native 工作从未开始时（`start_attempted` 显式为 false，且不存在 pid、process group 与 start time）才允许以同 operation 重试。两条路径都必须重新执行上面全部目标围栏校验；worker 已尝试启动、身份无法验证或 native 归属未知时必须保持 `pending` 并继续阻止准入。重试被确定性拒绝时按上一节终结为 `error`，使准入能够在一个完整无失败的扫描周期后恢复。取舍与边界见 [ADR 0063](../../adr/0063-agent-vm-refused-journal-operation-terminalizes.md)。
+已写入的 `admin-reconcile-session` row 在维护 lane 中的重试规则按恢复尝试次数区分：尚未经历过恢复尝试的行直接重派；已经尝试过的行（`_recovery_attempts > 0`）只有在记录在案的 worker 证据证明 native 工作没有留下进程时才允许以同 operation 重试——`start_attempted` 显式为 false 且不存在 pid、process group 与 start time，或该行已按 `exited` 记录一次被证明未留下进程的启动（`WorkerStartFailed` 的形态）且同样没有这三项身份。仍为 `starting` 而已尝试启动的行可能持有存活进程，因此不在重试之列。两条路径都必须重新执行上面全部目标围栏校验；worker 可能已产生进程、身份无法验证或 native 归属未知时必须保持 `pending` 并继续阻止准入。重试被确定性拒绝时按上一节终结为 `error`，使准入能够在一个完整无失败的扫描周期后恢复。取舍与边界见 [ADR 0063](../../adr/0063-agent-vm-refused-journal-operation-terminalizes.md)。
 
 `pin` 会把会话冻结在 `active`，因此「等待任务移动后由 `task_transition` 收敛」这条路径不可用，收敛只能来自 scoped 对账自己的确定性拒绝。会话保持 `active`、lease deadline 已经过去、且被引用的 acquire 已被其他路径终结时，row 按上一节终结为 `error`，pin 与冻结的 lease deadline 都不被改写。运维者对同一会话用新的 operation ID 重试 scoped apply 时，新 row 会得到同样的确定性拒绝并终结为 `error`，不会留下第二条永久 pending row。
 
