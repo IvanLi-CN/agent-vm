@@ -495,9 +495,9 @@ func unstartedWorker(f *scopedFixture) map[string]any {
 }
 
 // attemptedWorker models a start attempt that left no process identity, the
-// shape WorkerStartFailed records when the spawn itself failed. A first
-// recovery attempt still re-dispatches it; only a later attempt requires
-// pre-spawn evidence.
+// shape WorkerStartFailed records when the spawn itself failed. Every recovery
+// attempt re-dispatches it: the recorded `exited` state, not the attempt count,
+// is what proves no process survives.
 func attemptedWorker(f *scopedFixture) map[string]any {
 	return map[string]any{
 		"state": "exited", "start_attempted": true,

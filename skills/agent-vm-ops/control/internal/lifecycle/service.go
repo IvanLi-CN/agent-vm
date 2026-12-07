@@ -1397,7 +1397,13 @@ func recoverableBeforeNativeStart(action string, worker map[string]any) bool {
 	// `exited` with no identity. A row that was still `starting` when the start
 	// was allowed may own a live spawn, so it stays fenced. The recorded
 	// evidence, never a live host probe, decides this.
-	if attempted && stateValue != "exited" {
+	//
+	// Only the scoped reconciliation acts on the proven-failure shape. A port,
+	// restart or timer dispatch carries its own durable pre-start state -- a
+	// `preparing` port row that the failed attempt left behind, and the
+	// activation accounting over it -- so for those actions the stricter
+	// pre-spawn reading stays in force.
+	if attempted && (stateValue != "exited" || action != "admin-reconcile-session") {
 		return false
 	}
 	return true
