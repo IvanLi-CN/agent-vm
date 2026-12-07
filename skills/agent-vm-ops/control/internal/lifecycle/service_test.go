@@ -5918,6 +5918,37 @@ func TestStartupRecoversExplicitlyUnattemptedAcquire(t *testing.T) {
 	}
 }
 
+// The retry decision reads recorded evidence alone, and it separates an allowed
+// start that was proven to leave no process (`WorkerStartFailed` writes `exited`
+// with no identity) from one that may still own a live spawn. Only the scoped
+// reconciliation acts on the proven-failure shape: the port, restart and timer
+// dispatches carry their own durable pre-start state (a `preparing` port row,
+// activation accounting) and keep the stricter pre-spawn reading.
+func TestRecoverableBeforeNativeStartEvidence(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		action string
+		worker map[string]any
+		want   bool
+	}{
+		{name: "scoped-proven-failed-start", action: "admin-reconcile-session", worker: map[string]any{"state": "exited", "start_attempted": true}, want: true},
+		{name: "scoped-start-in-flight", action: "admin-reconcile-session", worker: map[string]any{"state": "starting", "start_attempted": true}, want: false},
+		{name: "scoped-never-attempted", action: "admin-reconcile-session", worker: map[string]any{"state": "exited", "start_attempted": false}, want: true},
+		{name: "scoped-attempted-with-identity", action: "admin-reconcile-session", worker: map[string]any{"state": "exited", "start_attempted": true, "pid": int64(4), "process_group": int64(4), "start_time": "1"}, want: false},
+		{name: "scoped-attempted-without-flag", action: "admin-reconcile-session", worker: map[string]any{"state": "exited"}, want: false},
+		{name: "port-proven-failed-start", action: "port-add", worker: map[string]any{"state": "exited", "start_attempted": true}, want: false},
+		{name: "port-never-attempted", action: "port-add", worker: map[string]any{"state": "exited", "start_attempted": false}, want: true},
+		{name: "restart-proven-failed-start", action: "restart", worker: map[string]any{"state": "exited", "start_attempted": true}, want: false},
+		{name: "unlisted-action", action: "acquire", worker: map[string]any{"state": "exited", "start_attempted": false}, want: false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := recoverableBeforeNativeStart(testCase.action, testCase.worker); got != testCase.want {
+				t.Fatalf("recoverableBeforeNativeStart(%s, %#v) = %v, want %v", testCase.action, testCase.worker, got, testCase.want)
+			}
+		})
+	}
+}
+
 func TestWorkerRecoveryDoesNotAssumeLegacyOrContradictoryStartWasSafe(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

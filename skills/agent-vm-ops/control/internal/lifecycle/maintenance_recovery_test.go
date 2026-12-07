@@ -495,9 +495,9 @@ func unstartedWorker(f *scopedFixture) map[string]any {
 }
 
 // attemptedWorker models a start attempt that left no process identity, the
-// shape WorkerStartFailed records when the spawn itself failed. A first
-// recovery attempt still re-dispatches it; only a later attempt requires
-// pre-spawn evidence.
+// shape WorkerStartFailed records when the spawn itself failed. Every recovery
+// attempt re-dispatches it: the recorded `exited` state, not the attempt count,
+// is what proves no process survives.
 func attemptedWorker(f *scopedFixture) map[string]any {
 	return map[string]any{
 		"state": "exited", "start_attempted": true,
@@ -522,6 +522,7 @@ func TestMaintenanceTerminalizesRefusedScopedReconcile(t *testing.T) {
 		{name: "absent-target-retried", targetState: stateAbsent, recoveryAttempts: true, wantCode: "task_transition"},
 		{name: "absent-target-first-attempt", targetState: stateAbsent, wantCode: "task_transition"},
 		{name: "attempted-worker-first-attempt", targetState: "deleted", worker: attemptedWorker, wantCode: "stale_target"},
+		{name: "attempted-worker-retried", targetState: "deleted", recoveryAttempts: true, worker: attemptedWorker, wantCode: "stale_target"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := destroyedTargetFixture(t, testCase.targetState)
