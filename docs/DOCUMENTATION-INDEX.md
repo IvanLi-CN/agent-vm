@@ -120,7 +120,7 @@
 - [管理台浏览器会话的空闲截止与绝对上限](adr/0059-agent-vm-console-session-lifetime.md)：已接受的会话寿命决定，管理会话由空闲截止与绝对上限共同约束，触活只顺延空闲截止，不提供身份提供方注销联动。
 - [镜像验收实例的归属与回收](adr/0060-agent-vm-verification-instance-reclaim.md)：已接受的镜像验收决定，验收实例自证归属并由有界清扫回收，未归属实例只报告不删除。
 - [调度簿记不推进业务状态纪元](adr/0061-agent-vm-scheduler-bookkeeping-epoch.md)：已接受的状态语义决定，维护游标走不改写纪元的写入路径，空闲轮次不写库。
-- [被确定性拒绝的 journal operation 必须终结](adr/0063-agent-vm-refused-journal-operation-terminalizes.md)：已接受的生命周期恢复决定，native barrier 之前的确定性拒绝终结为 `error` 并恢复准入，scoped 重试准入把「没有留下进程」的证据（未尝试启动，或被证明失败的启动，限 scoped 动作）读作 pre-spawn 并据其重派，port/restart/timer 动作保持严格的 pre-spawn 读法，已终结的目标 acquire（含被 pin 冻结的会话）同样按确定性拒绝终结，被放行且未记录结果的启动在维护轮或启动恢复证明无进程后同样终结为 `operation_outcome_unknown`（带身份或无法证明静止的行保持 `pending`），fail-closed 边界不变。
+- [被确定性拒绝的 journal operation 必须终结](adr/0063-agent-vm-refused-journal-operation-terminalizes.md)：已接受的生命周期恢复决定，native barrier 之前的确定性拒绝终结为 `error` 并恢复准入，scoped 重试准入把「没有留下进程」的证据（未尝试启动，或被证明失败的启动，限 scoped 动作）读作 pre-spawn 并据其重派，port/restart/timer 动作保持严格的 pre-spawn 读法，已终结的目标 acquire（含被 pin 冻结的会话）同样按确定性拒绝终结，被放行且未记录结果的启动在维护轮或启动恢复证明无进程后同样终结为 `operation_outcome_unknown`（`destroy` 除外；带身份或无法证明静止的行保持 `pending`），fail-closed 边界不变。
 
 ### 提案：索引访问
 
