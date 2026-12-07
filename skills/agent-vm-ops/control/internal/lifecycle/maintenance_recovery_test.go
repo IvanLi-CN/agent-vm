@@ -418,3 +418,213 @@ func (g *proxyCachedGuest) Config(ctx context.Context, name string) (map[string]
 	}
 	return info, err
 }
+
+// destroyedGuest reports native not-found for instances that are gone, the way
+// a completed destroy leaves the host. missingInstanceError carries the
+// project name the fixture sets below.
+type destroyedGuest struct{ *scopedGuest }
+
+func (g *destroyedGuest) Config(ctx context.Context, name string) (map[string]any, error) {
+	if _, ok := g.tasks[name]; !ok {
+		return nil, missingInstanceError(name)
+	}
+	return g.scopedGuest.Config(ctx, name)
+}
+
+func (g *destroyedGuest) Status(ctx context.Context, name string) (map[string]any, error) {
+	if _, ok := g.tasks[name]; !ok {
+		return nil, missingInstanceError(name)
+	}
+	return g.scopedGuest.Status(ctx, name)
+}
+
+// destroyedTargetFixture models the host state after the target VM is gone:
+// the create that the scoped reconciliation was meant to roll back has already
+// lost its task row and its native instance. stateAbsent keeps the row as an
+// explicit tombstone instead of deleting it.
+func destroyedTargetFixture(t *testing.T, state string) *scopedFixture {
+	t.Helper()
+	f := newScopedFixture(t)
+	ctx := context.Background()
+	f.service.Config.Project = "agents"
+	f.service.Guest = &destroyedGuest{scopedGuest: f.guest}
+	delete(f.guest.tasks, "instance-target")
+	if err := f.store.DeletePort(ctx, "target", "ssh", "tcp"); err != nil {
+		t.Fatal(err)
+	}
+	if state == stateAbsent {
+		if err := f.store.UpdateTask(ctx, "target", map[string]any{"state": stateAbsent, "lease_expires_at": nil, "updated_at": nowString(f.now)}); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := f.store.DeleteTask(ctx, "target"); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// pendingScopedReconcile journals the operator's scoped reconciliation of the
+// pending acquire. recoveryAttempts models a row that recovery already tried
+// once, which is the case that used to be skipped without any dispatch.
+func pendingScopedReconcile(t *testing.T, f *scopedFixture, recoveryAttempts bool, worker map[string]any) {
+	t.Helper()
+	request := protocol.Request{
+		"protocol": protocol.Version, "action": "admin-reconcile-session",
+		"session_id": "target", "task_id": "target", "generation": int64(2),
+		"pending_operation_id": "pending-target", "apply": true,
+		"operation_id": "scoped-recovery",
+	}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": worker}
+	if recoveryAttempts {
+		response["_recovery_attempts"] = int64(1)
+	}
+	if err := f.store.RecordOperation(context.Background(), "scoped-recovery", "admin-reconcile-session", stringPointer("target"), generationPointer(2, true), response); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func unstartedWorker(f *scopedFixture) map[string]any {
+	return map[string]any{
+		"state": "exited", "start_attempted": false,
+		"prepared_at": nowString(f.now.Add(-2 * time.Minute)),
+		"observed_at": nowString(f.now.Add(-time.Minute)),
+	}
+}
+
+// attemptedWorker models a start attempt that left no process identity, the
+// shape WorkerStartFailed records when the spawn itself failed. A first
+// recovery attempt still re-dispatches it; only a later attempt requires
+// pre-spawn evidence.
+func attemptedWorker(f *scopedFixture) map[string]any {
+	return map[string]any{
+		"state": "exited", "start_attempted": true,
+		"finished_at": nowString(f.now.Add(-time.Minute)),
+	}
+}
+
+// A scoped reconciliation that the dispatch refuses deterministically must
+// terminalize the journal row through the maintenance lane and reopen
+// admission. Both refusal codes and both recovery-attempt states are covered,
+// because the refusal is only observable if the retry is admitted first.
+func TestMaintenanceTerminalizesRefusedScopedReconcile(t *testing.T) {
+	for _, testCase := range []struct {
+		name             string
+		targetState      string
+		recoveryAttempts bool
+		worker           func(*scopedFixture) map[string]any
+		wantCode         string
+	}{
+		{name: "deleted-target-retried", targetState: "deleted", recoveryAttempts: true, wantCode: "stale_target"},
+		{name: "deleted-target-first-attempt", targetState: "deleted", wantCode: "stale_target"},
+		{name: "absent-target-retried", targetState: stateAbsent, recoveryAttempts: true, wantCode: "task_transition"},
+		{name: "absent-target-first-attempt", targetState: stateAbsent, wantCode: "task_transition"},
+		{name: "attempted-worker-first-attempt", targetState: "deleted", worker: attemptedWorker, wantCode: "stale_target"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			f := destroyedTargetFixture(t, testCase.targetState)
+			ctx := context.Background()
+			worker := unstartedWorker(f)
+			if testCase.worker != nil {
+				worker = testCase.worker(f)
+			}
+			pendingScopedReconcile(t, f, testCase.recoveryAttempts, worker)
+
+			for range 4 {
+				_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+				f.now = f.now.Add(65 * time.Second)
+			}
+
+			operation, err := f.store.GetOperation(ctx, "scoped-recovery")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stringValue(operation.Response["outcome"]) != "error" {
+				t.Fatalf("refused scoped reconcile stayed unresolved: %#v", operation.Response)
+			}
+			control, ok := operation.Response["error"].(map[string]any)
+			if !ok || stringValue(control["code"]) != testCase.wantCode {
+				t.Fatalf("terminal evidence = %#v, want code %s", operation.Response["error"], testCase.wantCode)
+			}
+			if err := f.service.maintenanceAdmission(ctx); err != nil {
+				t.Fatalf("admission stayed closed after terminal journal: %v", err)
+			}
+		})
+	}
+}
+
+// A scoped reconciliation that already spent its first recovery attempt is
+// re-dispatched only on proven pre-spawn evidence. The decision reads the
+// recorded evidence alone -- the explicit start_attempted flag and the absence
+// of a process identity -- never whether the host can still see the process.
+func TestMaintenanceKeepsScopedReconcileFencedWhileWorkerUnresolved(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		worker map[string]any
+	}{
+		{name: "running-with-recorded-identity", worker: map[string]any{"state": "running", "start_attempted": true, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
+		{name: "starting-with-recorded-identity", worker: map[string]any{"state": "starting", "start_attempted": true, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
+		{name: "pre-spawn-claim-with-recorded-identity", worker: map[string]any{"state": "exited", "start_attempted": false, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			f := destroyedTargetFixture(t, "deleted")
+			ctx := context.Background()
+			pendingScopedReconcile(t, f, true, testCase.worker)
+
+			for range 4 {
+				_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+				f.now = f.now.Add(65 * time.Second)
+			}
+
+			operation, err := f.store.GetOperation(ctx, "scoped-recovery")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stringValue(operation.Response["outcome"]) != "pending" {
+				t.Fatalf("an attempted worker was resolved speculatively: %#v", operation.Response)
+			}
+			// The scoped row itself must be the unresolved operation, so this
+			// cannot be satisfied by an unrelated fixture row.
+			if err := f.service.ensureMaintenanceOperationResolved(ctx, "scoped-recovery"); err == nil {
+				t.Fatal("scoped row reported resolved while it is still pending")
+			}
+			if err := f.service.maintenanceAdmission(ctx); err == nil {
+				t.Fatal("admission opened while a scoped worker remained unresolved")
+			}
+		})
+	}
+}
+
+// A retry admitted on pre-spawn evidence performs the scoped cleanup and
+// reopens admission: the retry decision only admits the attempt, the dispatch
+// still re-validates the whole target fence itself.
+func TestMaintenanceCompletesAdmittedScopedReconcileRetry(t *testing.T) {
+	f := newScopedFixture(t)
+	ctx := context.Background()
+	pendingScopedReconcile(t, f, true, unstartedWorker(f))
+
+	for range 3 {
+		_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+		f.now = f.now.Add(65 * time.Second)
+	}
+
+	operation, err := f.store.GetOperation(ctx, "scoped-recovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringValue(operation.Response["outcome"]) != "success" {
+		t.Fatalf("admitted scoped retry did not complete: %#v", operation.Response)
+	}
+	acquire, err := f.store.GetOperation(ctx, "pending-target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringValue(acquire.Response["outcome"]) != "error" {
+		t.Fatalf("scoped retry left the target acquire unresolved: %#v", acquire.Response)
+	}
+	if err := f.service.maintenanceAdmission(ctx); err != nil {
+		t.Fatalf("admission stayed closed after a completed scoped retry: %v", err)
+	}
+}
