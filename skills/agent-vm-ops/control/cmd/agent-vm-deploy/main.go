@@ -303,9 +303,15 @@ func runUpdate(args []string) error {
 	// so it can no longer host a root-owned extraction. The extracted product is
 	// therefore placed outside the staging tree. Extract also creates its
 	// destination itself, so the helper receives an absent child.
-	if published, publishErr := publishCandidateHostUnits(bundle); publishErr != nil {
-		return publishErr
-	} else if err := activatePublishedUnits(published); err != nil {
+	product, productRoot, published, err := extractCandidateProduct(bundle)
+	if err != nil {
+		return err
+	}
+	// The maintenance status reads the staged release binary after the
+	// transaction, so the extraction outlives the publish step and is removed
+	// when this command returns.
+	defer os.RemoveAll(productRoot)
+	if err := activatePublishedUnits(published); err != nil {
 		return err
 	}
 	// Keep candidate bytes after any request that may have crossed the effect barrier.
@@ -331,7 +337,7 @@ func runUpdate(args []string) error {
 	if len(payload) == 0 || payload[len(payload)-1] != '\n' {
 		_, _ = os.Stdout.Write([]byte("\n"))
 	}
-	writeMaintenanceStatus(payload)
+	writeMaintenanceStatus(payload, filepath.Join(product, "bin", "agent-vm-deploy"))
 	return nil
 }
 
@@ -359,22 +365,31 @@ func publishHostUnitsWith(bundle, product string, publish func(string) ([]string
 	return published, nil
 }
 
-// publishCandidateHostUnits extracts a verified bundle outside the staging tree
+// extractCandidateProduct extracts a verified bundle outside the staging tree
 // and refreshes the release-owned units from it. The staging directory has
 // already been handed to the deployment account, so a root-owned extraction
 // there fails; Extract also creates its destination and requires it to be
-// absent, hence the fresh child rather than the temporary root.
-func publishCandidateHostUnits(bundle string) ([]string, error) {
-	return publishCandidateHostUnitsWith(bundle, install.PublishHostUnits)
+// absent, hence the fresh child rather than the temporary root. The product is
+// returned because the maintenance status reads the staged release binary after
+// the transaction; the caller owns removing the returned root.
+func extractCandidateProduct(bundle string) (product, root string, published []string, err error) {
+	return extractCandidateProductWith(bundle, install.PublishHostUnits)
 }
 
-func publishCandidateHostUnitsWith(bundle string, publish func(string) ([]string, error)) ([]string, error) {
-	productRoot, err := os.MkdirTemp("", "agent-vm-units-")
+// extractCandidateProductWith keeps the publish step injectable so the
+// staging-tree bug stays covered without root.
+func extractCandidateProductWith(bundle string, publish func(string) ([]string, error)) (product, root string, published []string, err error) {
+	root, err = os.MkdirTemp("", "agent-vm-units-")
 	if err != nil {
-		return nil, fmt.Errorf("create unit extraction root: %w", err)
+		return "", "", nil, fmt.Errorf("create unit extraction root: %w", err)
 	}
-	defer os.RemoveAll(productRoot)
-	return publishHostUnitsWith(bundle, filepath.Join(productRoot, "product"), publish)
+	product = filepath.Join(root, "product")
+	published, err = publishHostUnitsWith(bundle, product, publish)
+	if err != nil {
+		_ = os.RemoveAll(root)
+		return "", "", nil, err
+	}
+	return product, root, published, nil
 }
 
 // activatePublishedUnits reloads systemd after a unit change and restarts every
@@ -408,36 +423,55 @@ func activatePublishedUnitsWith(published []string, run func(...string) error) e
 // writeMaintenanceStatus names the host actions that the blue-green
 // transaction does not perform. Without it a successful update silently leaves
 // the stable deployd binary on the previous release.
-func writeMaintenanceStatus(transactionPayload []byte) {
+func writeMaintenanceStatus(transactionPayload []byte, candidateBinary string) {
+	status := maintenanceStatus(transactionPayload, candidateBinary, install.MaintenanceBinaryPath)
+	if status == nil {
+		return
+	}
+	encoded, _ := json.Marshal(status)
+	_, _ = os.Stderr.Write(append(encoded, '\n'))
+}
+
+// maintenanceStatus compares the release being deployed with the installed
+// stable binary. The candidate is the staged product's deploy binary, not this
+// process: the documented update entrypoint is the stable binary itself, so
+// comparing the running version with the installed file always reported
+// "current" while the slots moved ahead. Identical bytes are the same proof
+// `maintenance-binary --install` uses; anything unproven stays pending so the
+// two documented host steps are still prompted.
+func maintenanceStatus(transactionPayload []byte, candidateBinary, installedBinary string) map[string]any {
 	var envelope struct {
 		Value struct {
 			TargetSlot string `json:"target_slot"`
 		} `json:"value"`
 	}
 	if json.Unmarshal(transactionPayload, &envelope) != nil || envelope.Value.TargetSlot == "" {
-		return
+		return nil
 	}
-	maintenance := "current"
-	if served, err := install.ServedDeployBinaryVersion(); err == nil && served != "" && served != version {
-		maintenance = "pending"
+	maintenance := "pending"
+	if same, err := install.SameDeployBinary(candidateBinary, installedBinary); err == nil && same {
+		maintenance = "current"
 	}
 	maintenanceAction := "none"
 	if maintenance != "current" {
 		maintenanceAction = install.MaintenanceBinaryPath + ": install the release binary and restart agent-vm-deployd.service"
 	}
+	deployedVersion := version
+	if release, err := install.DeployBinaryVersion(candidateBinary); err == nil && release != "" {
+		deployedVersion = release
+	}
 	status := map[string]any{
 		"maintenance_binary":        maintenance,
 		"next_action":               maintenanceAction,
 		"deployed_slot":             envelope.Value.TargetSlot,
-		"slot_binary_version":       version,
+		"slot_binary_version":       deployedVersion,
 		"recovery_points":           recoveryPointSummary(transactionPayload),
 		"service_accounts_modified": false,
 	}
-	if served, err := install.ServedDeployBinaryVersion(); err == nil && served != "" {
-		status["maintenance_binary_version"] = served
+	if installed, err := install.DeployBinaryVersion(installedBinary); err == nil && installed != "" {
+		status["maintenance_binary_version"] = installed
 	}
-	encoded, _ := json.Marshal(status)
-	_, _ = os.Stderr.Write(append(encoded, '\n'))
+	return status
 }
 
 func recoveryPointSummary(transactionPayload []byte) map[string]any {

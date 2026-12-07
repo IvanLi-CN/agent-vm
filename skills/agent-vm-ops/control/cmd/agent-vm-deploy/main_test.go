@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -44,5 +46,62 @@ func TestSummarizeRecoveryPointsCountsEligible(t *testing.T) {
 	}
 	if _, ok := empty["next_action"]; ok {
 		t.Fatal("empty summary advertises a prune action")
+	}
+}
+
+// stagedDeployBinary writes a file whose bytes carry the version string a
+// deploy binary self-reports, so the status computation can be exercised
+// without building a release binary.
+func stagedDeployBinary(t *testing.T, name, reported string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n# "+reported+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The maintenance status must compare the release being deployed with the
+// installed stable binary. Comparing this process instead always reported
+// "current": the documented update entrypoint is that same stable file, so the
+// resident deployd stayed a release behind without ever prompting the two
+// documented host steps.
+func TestMaintenanceStatusComparesTheStagedReleaseWithTheInstalledBinary(t *testing.T) {
+	payload := []byte(`{"value":{"target_slot":"green"}}`)
+	candidate := stagedDeployBinary(t, "candidate", "agent-vm-deploy/1.30.0")
+	installed := stagedDeployBinary(t, "installed", "agent-vm-deploy/1.29.0")
+
+	status := maintenanceStatus(payload, candidate, installed)
+	if status["maintenance_binary"] != "pending" {
+		t.Fatalf("maintenance_binary = %v, want pending", status["maintenance_binary"])
+	}
+	if action, _ := status["next_action"].(string); action == "" || action == "none" {
+		t.Fatalf("pending maintenance reported next_action %v", status["next_action"])
+	}
+	if status["maintenance_binary_version"] != "agent-vm-deploy/1.29.0" {
+		t.Fatalf("maintenance_binary_version = %v", status["maintenance_binary_version"])
+	}
+	if status["slot_binary_version"] != "agent-vm-deploy/1.30.0" {
+		t.Fatalf("slot_binary_version = %v", status["slot_binary_version"])
+	}
+	if status["deployed_slot"] != "green" || status["service_accounts_modified"] != false {
+		t.Fatalf("deployed_slot = %v, service_accounts_modified = %v", status["deployed_slot"], status["service_accounts_modified"])
+	}
+
+	current := maintenanceStatus(payload, candidate, candidate)
+	if current["maintenance_binary"] != "current" || current["next_action"] != "none" {
+		t.Fatalf("identical release = %+v", current)
+	}
+
+	// A payload without a target slot names no deployment.
+	if maintenanceStatus([]byte(`{"value":{}}`), candidate, installed) != nil {
+		t.Fatal("payload without a target slot produced a status line")
+	}
+
+	// An unreadable candidate cannot prove the stable binary is installed, so
+	// the operator keeps being prompted instead of reading a silent "current".
+	absent := maintenanceStatus(payload, filepath.Join(t.TempDir(), "missing"), installed)
+	if absent["maintenance_binary"] != "pending" {
+		t.Fatalf("missing candidate = %+v", absent)
 	}
 }
