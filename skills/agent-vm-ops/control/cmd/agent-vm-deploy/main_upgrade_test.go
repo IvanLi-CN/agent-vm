@@ -3,8 +3,10 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,9 +53,9 @@ func TestCandidateUnitExtractionStaysOutsideTheStagingTree(t *testing.T) {
 	}
 
 	extracted := ""
-	published, err := publishCandidateHostUnitsWith(handedOver, func(product string) ([]string, error) {
-		extracted = product
-		if _, statErr := os.Stat(product); statErr != nil {
+	product, root, published, err := extractCandidateProductWith(handedOver, func(candidate string) ([]string, error) {
+		extracted = candidate
+		if _, statErr := os.Stat(candidate); statErr != nil {
 			t.Fatalf("extraction target was not created: %v", statErr)
 		}
 		return []string{"agent-vm-native@.service"}, nil
@@ -61,14 +63,20 @@ func TestCandidateUnitExtractionStaysOutsideTheStagingTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("candidate unit extraction failed: %v", err)
 	}
+	defer os.RemoveAll(root)
 	if len(published) != 1 || published[0] != "agent-vm-native@.service" {
 		t.Fatalf("published = %v", published)
 	}
-	if extracted == "" || filepath.Dir(filepath.Dir(extracted)) == staging || !filepath.IsAbs(extracted) {
-		t.Fatalf("units were extracted into the staging tree: %q", extracted)
+	if product == "" || product != extracted || root != filepath.Dir(product) || !filepath.IsAbs(product) {
+		t.Fatalf("product %q root %q extracted %q are not a fresh absolute pair", product, root, extracted)
 	}
-	if _, statErr := os.Stat(filepath.Dir(extracted)); !os.IsNotExist(statErr) {
-		t.Fatalf("extraction root was not cleaned up: %v", statErr)
+	if root == staging || strings.HasPrefix(root, staging+string(filepath.Separator)) {
+		t.Fatalf("units were extracted into the staging tree: %q", product)
+	}
+	// The maintenance status reads the staged release binary once the
+	// transaction is done, so the caller still owns a readable product here.
+	if _, statErr := os.Stat(filepath.Join(product, "systemd", "agent-vm-native@.service")); statErr != nil {
+		t.Fatalf("extracted product was removed before the caller could use it: %v", statErr)
 	}
 }
 
@@ -77,15 +85,36 @@ func TestCandidateUnitExtractionStaysOutsideTheStagingTree(t *testing.T) {
 func TestCandidateUnitExtractionIsRepeatable(t *testing.T) {
 	bundle := bundleWithUnits(t, "agent-vm-deployd.service", "agent-vm-deployd.socket")
 	for attempt := range 2 {
-		published, err := publishCandidateHostUnitsWith(bundle, func(string) ([]string, error) {
+		product, root, published, err := extractCandidateProductWith(bundle, func(string) ([]string, error) {
 			return []string{"agent-vm-deployd.socket"}, nil
 		})
 		if err != nil {
 			t.Fatalf("attempt %d failed: %v", attempt, err)
 		}
-		if len(published) != 1 {
-			t.Fatalf("attempt %d published = %v", attempt, published)
+		if product == "" || len(published) != 1 {
+			t.Fatalf("attempt %d product %q published = %v", attempt, product, published)
 		}
+		os.RemoveAll(root)
+	}
+}
+
+// A refused publish hands no half-extracted product back and leaves no
+// extraction root behind for a retry to trip over.
+func TestCandidateUnitExtractionRemovesTheRootOnFailure(t *testing.T) {
+	bundle := bundleWithUnits(t, "agent-vm-native@.service")
+	seen := ""
+	product, root, published, err := extractCandidateProductWith(bundle, func(candidate string) ([]string, error) {
+		seen = candidate
+		return nil, errors.New("unit publish refused")
+	})
+	if err == nil || product != "" || root != "" || published != nil {
+		t.Fatalf("failed publish returned %q %q %v %v", product, root, published, err)
+	}
+	if seen == "" {
+		t.Fatal("publish step never saw the extraction target")
+	}
+	if _, statErr := os.Stat(filepath.Dir(seen)); !os.IsNotExist(statErr) {
+		t.Fatalf("extraction root was not cleaned up: %v", statErr)
 	}
 }
 
