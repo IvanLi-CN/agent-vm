@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/native"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/protocol"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/state"
 )
@@ -878,5 +879,293 @@ func TestMaintenanceTerminalizesScopedReconcileWithMissingAcquireRow(t *testing.
 	}
 	if task.State != stateActive || task.PinnedAt == nil || task.LeaseExpiresAt == nil || *task.LeaseExpiresAt != frozen {
 		t.Fatalf("pinned session was not left untouched: %#v, want frozen lease %s", task, frozen)
+	}
+}
+
+// quiescentScopedGuest adds the native quiescence proof to the scoped fixture
+// guest, so a recovery boundary can run against a host that reports no
+// surviving control child process and no Incus background operation.
+type quiescentScopedGuest struct {
+	*scopedGuest
+	quiescenceErr error
+}
+
+func (guest *quiescentScopedGuest) VerifyRecoveryQuiescence(context.Context) error {
+	return guest.quiescenceErr
+}
+
+// allowedStartWorker is the shape WorkerStartAllowed persists and then never
+// follows with an outcome: an attempted start with no process identity. It is
+// the evidence issue #179 leaves behind.
+func allowedStartWorker(f *scopedFixture) map[string]any {
+	return map[string]any{"state": "starting", "start_attempted": true, "prepared_at": nowString(f.now.Add(-time.Minute))}
+}
+
+// unrecordedStartFixture journals that shape for a pending acquire on a task
+// that is still being prepared. The peer fixture rows are settled and removed so
+// one maintenance round can be observed in isolation, and the rebuilt service
+// carries the residency and the guest quiescence the terminal recovery requires.
+func unrecordedStartFixture(t *testing.T, worker func(*scopedFixture) map[string]any, resident, quiescent bool, quiescenceErr error) *scopedFixture {
+	t.Helper()
+	ctx := context.Background()
+	f := newScopedFixture(t)
+	if err := f.store.RecordOperation(ctx, "pending-expired-peer", "acquire", stringPointer("expired-peer"), generationPointer(2, true), map[string]any{
+		"outcome": "error",
+		"error":   protocol.NewError("lease_released", "fixture: the peer journal row is already settled", nil),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.DeletePort(ctx, "expired-peer", "ssh", "tcp"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.DeleteTask(ctx, "expired-peer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.UpdateTask(ctx, "target", map[string]any{"state": statePreparing, "lease_expires_at": nowString(f.now.Add(time.Hour)), "updated_at": nowString(f.now)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.UpdateOperationResponse(ctx, "pending-target", func(response map[string]any) error {
+		response["worker"] = cloneMap(worker(f))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var guest native.Guest = f.guest
+	if quiescent {
+		guest = &quiescentScopedGuest{scopedGuest: f.guest, quiescenceErr: quiescenceErr}
+	}
+	f.service = New(f.store, f.service.Config, Options{Guest: guest, Resident: resident, Clock: func() time.Time { return f.now }, LockDir: f.service.lockDir})
+	f.service.MarkReady()
+	return f
+}
+
+// An allowed start that never recorded its outcome converges through the
+// maintenance lane: once the host proves no worker process survives it, the row
+// is terminalized as an unknown outcome with the evidence preserved, and
+// admission reopens on the existing failure-free cycle rule.
+func TestMaintenanceTerminalizesUnrecordedWorkerStart(t *testing.T) {
+	f := unrecordedStartFixture(t, allowedStartWorker, true, true, nil)
+	ctx := context.Background()
+
+	for range 3 {
+		_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+		f.now = f.now.Add(65 * time.Second)
+	}
+
+	operation, err := f.store.GetOperation(ctx, "pending-target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringValue(operation.Response["outcome"]) != "error" {
+		t.Fatalf("an allowed start without an outcome stayed unresolved: %#v", operation.Response)
+	}
+	control, ok := operation.Response["error"].(map[string]any)
+	detail, detailOK := control["detail"].(map[string]any)
+	if !ok || stringValue(control["code"]) != "operation_outcome_unknown" || !detailOK || detail["outcome_verified"] != false || detail["native_quiescence_verified"] != true {
+		t.Fatalf("terminal evidence = %#v", operation.Response["error"])
+	}
+	worker, ok := operation.Response["worker"].(map[string]any)
+	if !ok || stringValue(worker["state"]) != "starting" || worker["start_attempted"] != true {
+		t.Fatalf("terminal write discarded the recorded worker evidence: %#v", operation.Response["worker"])
+	}
+	if err := f.service.maintenanceAdmission(ctx); err != nil {
+		t.Fatalf("admission stayed closed after the terminal journal row: %v", err)
+	}
+	health, err := f.service.doctor(ctx)
+	if err != nil || health["ready"] != true {
+		t.Fatalf("doctor did not report readiness: %#v %v", health, err)
+	}
+	metrics, err := f.service.adminMetrics(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, ok := metrics["pending_operations"].([]any)
+	if !ok {
+		t.Fatalf("admin metrics reported no pending operation list: %#v", metrics["pending_operations"])
+	}
+	for _, item := range pending {
+		if row, ok := item.(map[string]any); ok && stringValue(row["session_id"]) == "target" {
+			t.Fatalf("the slot still reports a pending operation, so deployd cannot stage: %#v", row)
+		}
+	}
+}
+
+// The terminal recovery is fail-closed: a row that may own a live process -- any
+// recorded identity, or a start whose process absence the host cannot prove --
+// keeps the row pending and keeps admission closed.
+func TestMaintenanceKeepsUnrecordedWorkerStartFenced(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		worker        func(*scopedFixture) map[string]any
+		resident      bool
+		quiescent     bool
+		quiescenceErr error
+	}{
+		{
+			name: "recorded-identity", resident: true, quiescent: true,
+			worker: func(*scopedFixture) map[string]any {
+				return map[string]any{"state": "starting", "start_attempted": true, "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1"}
+			},
+		},
+		{
+			name: "partial-identity", resident: true, quiescent: true,
+			worker: func(*scopedFixture) map[string]any {
+				return map[string]any{"state": "starting", "start_attempted": true, "pid": int64(1 << 30)}
+			},
+		},
+		{name: "quiescence-unproven", worker: allowedStartWorker, resident: true, quiescent: true, quiescenceErr: fmt.Errorf("native background operations are not clear")},
+		{name: "not-resident", worker: allowedStartWorker, quiescent: true},
+		{name: "no-native-authority", worker: allowedStartWorker, resident: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			f := unrecordedStartFixture(t, testCase.worker, testCase.resident, testCase.quiescent, testCase.quiescenceErr)
+			ctx := context.Background()
+
+			for range 3 {
+				_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+				f.now = f.now.Add(65 * time.Second)
+			}
+
+			operation, err := f.store.GetOperation(ctx, "pending-target")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stringValue(operation.Response["outcome"]) != "pending" {
+				t.Fatalf("an unproven start was resolved speculatively: %#v", operation.Response)
+			}
+			if err := f.service.ensureMaintenanceOperationResolved(ctx, "pending-target"); err == nil {
+				t.Fatal("the fenced row reported itself resolved while it is still pending")
+			}
+			if err := f.service.maintenanceAdmission(ctx); err == nil {
+				t.Fatal("admission opened while the worker start stayed unproven")
+			}
+		})
+	}
+}
+
+// unrecordedWorkerStart decides the only journal shape the terminal recovery
+// accepts, and the predicate is pinned on both sides.
+func TestUnrecordedWorkerStartShape(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		worker map[string]any
+		want   bool
+	}{
+		{name: "allowed-start-without-identity", worker: map[string]any{"state": "starting", "start_attempted": true, "prepared_at": "2026-11-07T08:40:00Z"}, want: true},
+		{name: "pre-spawn-claim", worker: map[string]any{"state": "starting", "start_attempted": false}},
+		{name: "missing-start-attempt", worker: map[string]any{"state": "starting"}},
+		{name: "failed-start-recorded-exited", worker: map[string]any{"state": "exited", "start_attempted": true}},
+		{name: "running", worker: map[string]any{"state": "running", "start_attempted": true}},
+		{name: "finished", worker: map[string]any{"state": "finished", "start_attempted": true}},
+		{name: "recorded-pid", worker: map[string]any{"state": "starting", "start_attempted": true, "pid": int64(4)}},
+		{name: "recorded-process-group", worker: map[string]any{"state": "starting", "start_attempted": true, "process_group": int64(4)}},
+		{name: "recorded-start-time", worker: map[string]any{"state": "starting", "start_attempted": true, "start_time": "1"}},
+		{name: "no-worker", worker: nil},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := unrecordedWorkerStart(testCase.worker); got != testCase.want {
+				t.Fatalf("unrecordedWorkerStart(%#v) = %v, want %v", testCase.worker, got, testCase.want)
+			}
+		})
+	}
+}
+
+// The terminal write is pinned directly: only a recovery boundary on a resident,
+// quiescent host may close the row, and nothing else about the call may reach it.
+func TestUnrecordedWorkerStartRecoveryEvidence(t *testing.T) {
+	for _, testCase := range []struct {
+		name         string
+		resident     bool
+		quiescent    bool
+		fence        string
+		dispatch     bool
+		activeOp     bool
+		wantTerminal bool
+	}{
+		{name: "maintenance-fenced", resident: true, quiescent: true, fence: "maintenance", wantTerminal: true},
+		{name: "startup-fenced", resident: true, quiescent: true, fence: "startup", wantTerminal: true},
+		{name: "not-fenced", resident: true, quiescent: true},
+		{name: "not-resident", quiescent: true, fence: "maintenance"},
+		{name: "no-quiescence-authority", resident: true, fence: "maintenance"},
+		{name: "inside-another-dispatch", resident: true, quiescent: true, fence: "maintenance", dispatch: true},
+		{name: "active-operation", resident: true, quiescent: true, fence: "maintenance", activeOp: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			f := unrecordedStartFixture(t, allowedStartWorker, testCase.resident, testCase.quiescent, nil)
+			ctx := context.Background()
+			switch testCase.fence {
+			case "maintenance":
+				ctx = context.WithValue(ctx, maintenanceRecoveryFenceContextKey{}, true)
+			case "startup":
+				ctx = context.WithValue(ctx, startupRecoveryFenceContextKey{}, true)
+			}
+			if testCase.dispatch {
+				ctx = native.WithWorkerRecorder(ctx, "other-operation", f.service)
+			}
+			if testCase.activeOp {
+				defer f.service.markOperationActive("other-operation")()
+			}
+
+			err := f.service.reconcilePendingWorker(ctx, "pending-target")
+			operation, loadErr := f.store.GetOperation(ctx, "pending-target")
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			if !testCase.wantTerminal {
+				if err == nil || protocol.AsError(err).Code != "state_unverified" || stringValue(operation.Response["outcome"]) != "pending" {
+					t.Fatalf("an unproven start was closed: err=%v record=%#v", err, operation.Response)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			control, ok := operation.Response["error"].(map[string]any)
+			if stringValue(operation.Response["outcome"]) != "error" || !ok || stringValue(control["code"]) != "operation_outcome_unknown" {
+				t.Fatalf("terminal record = %#v", operation.Response)
+			}
+			worker, ok := operation.Response["worker"].(map[string]any)
+			if !ok || stringValue(worker["state"]) != "starting" || worker["start_attempted"] != true {
+				t.Fatalf("terminal record lost the worker evidence: %#v", operation.Response["worker"])
+			}
+		})
+	}
+}
+
+// A destroy row keeps its own rearm path: on a quiescent host whose target is
+// not deleting, it stays fenced instead of taking the terminal write.
+func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
+	f := unrecordedStartFixture(t, allowedStartWorker, true, true, nil)
+	ctx := context.WithValue(context.Background(), maintenanceRecoveryFenceContextKey{}, true)
+	if err := f.store.SetMeta(ctx, "draining", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetMeta(ctx, "drain_owner", "release-fixture"); err != nil {
+		t.Fatal(err)
+	}
+	request := protocol.Request{"protocol": protocol.Version, "action": "destroy", "session_id": "target", "generation": int64(2), "operation_id": "stuck-destroy"}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RecordOperation(ctx, "stuck-destroy", "destroy", stringPointer("target"), generationPointer(2, true), map[string]any{
+		"outcome":         "pending",
+		"_request":        map[string]any(request),
+		"_request_digest": digest,
+		"worker":          allowedStartWorker(f),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err = f.service.reconcilePendingWorker(ctx, "stuck-destroy")
+	if err == nil || protocol.AsError(err).Code != "state_unverified" {
+		t.Fatalf("destroy start recovery = %v, want state_unverified", err)
+	}
+	operation, err := f.store.GetOperation(ctx, "stuck-destroy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stringValue(operation.Response["outcome"]) != "pending" {
+		t.Fatalf("the destroy rearm path was bypassed: %#v", operation.Response)
 	}
 }

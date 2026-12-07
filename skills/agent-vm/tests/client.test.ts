@@ -56,6 +56,38 @@ test("global reconcile and gc previews are read-only while apply journals", asyn
   expect(readJson(f.client.operationPath("explicit", "global-recovery")).outcome).toBe("success");
 });
 
+test("historical unknown cleanup previews read-only and journals only under --apply", async () => {
+  const f = fixture(); f.state();
+  const args = ["admin", "reconcile-history", "--operation-ids", "unknown-1,unknown-2", "--reason", "operator verified native quiescence"];
+  await dispatch(selected(args), f.client);
+  expect(f.requests[0]).toMatchObject({ action: "admin-reconcile-history", session_id: "explicit", operation_ids: ["unknown-1", "unknown-2"], reason: "operator verified native quiescence", apply: false });
+  expect(f.requests[0].operation_id).toBeUndefined();
+  expect(() => readdirSync(join(f.client.sessionDir("explicit"), "operations"))).toThrow();
+  await dispatch(selected([...args, "--apply", "--operation-id", "seal-unknown"]), f.client);
+  expect(f.requests[1]).toMatchObject({ action: "admin-reconcile-history", operation_ids: ["unknown-1", "unknown-2"], reason: "operator verified native quiescence", apply: true, operation_id: "seal-unknown" });
+  expect(readJson(f.client.operationPath("explicit", "seal-unknown")).outcome).toBe("success");
+});
+
+test("historical unknown cleanup rejects unsafe option sets before any request", async () => {
+  const f = fixture(); f.state();
+  const base = ["admin", "reconcile-history", "--operation-ids", "unknown-1", "--reason", "verified"];
+  expect(parseArgs(base).command).toBe("admin reconcile-history");
+  const thirtyThree = Array.from({ length: 33 }, (_, index) => `unknown-${index}`).join(",");
+  for (const argv of [
+    ["admin", "reconcile-history", "--reason", "verified"],
+    ["admin", "reconcile-history", "--operation-ids", "unknown-1"],
+    ["admin", "reconcile-history", "--operation-ids", "unknown-1,", "--reason", "verified"],
+    ["admin", "reconcile-history", "--operation-ids", "unknown-1,unknown-1", "--reason", "verified"],
+    ["admin", "reconcile-history", "--operation-ids", "x".repeat(161), "--reason", "verified"],
+    ["admin", "reconcile-history", "--operation-ids", thirtyThree, "--reason", "verified"],
+    ["admin", "reconcile-history", "--operation-ids", "unknown-1", "--reason", "   "],
+    ["admin", "reconcile-history", "--operation-ids", "unknown-1", "--reason", "x".repeat(501)],
+    [...base, "--operation-id", "premature"],
+  ]) await expect(dispatch(selected(argv), f.client)).rejects.toMatchObject({ code: "invalid_request" });
+  expect(() => parseArgs([...base, "--task-id", "avm-target"])).toThrow();
+  expect(f.requests).toHaveLength(0);
+});
+
 test("remote matching error envelope is rendered once and keeps non-JSON diagnostics", async () => {
   const f = fixture(); f.state();
   f.handler = r => r.action === "renew" ? result("", 2, json({ ...r, ok: false, error: { code: "draining", message: "drain" } }) + "\nwarning: bounded peer diagnostic\n") : result(response(r));

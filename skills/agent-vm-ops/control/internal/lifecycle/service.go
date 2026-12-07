@@ -131,6 +131,12 @@ type adminStatusProbeResult struct {
 type leaseExemptMutationContextKey struct{}
 type startupRecoveryFenceContextKey struct{}
 
+// maintenanceRecoveryFenceContextKey marks the scheduler-owned maintenance
+// round. That round holds the same cross-process drain and maintenance locks as
+// startup recovery, so it is the second boundary allowed to terminalize a
+// pending start whose process absence the native authority can prove.
+type maintenanceRecoveryFenceContextKey struct{}
+
 func withInternalCleanup(ctx context.Context) context.Context {
 	return context.WithValue(ctx, internalCleanupContextKey{}, true)
 }
@@ -912,6 +918,24 @@ func workerStartPrepared(worker map[string]any) bool {
 	return worker != nil && stringValue(worker["state"]) == "starting" && !boolValue(worker["start_attempted"])
 }
 
+// unrecordedWorkerStart reports the journal shape left by a start that was
+// allowed and never recorded its outcome: the row is still `starting`, the
+// start was explicitly attempted, and no process identity was written. The
+// recorded evidence alone cannot prove that process gone, so a caller must
+// additionally prove native quiescence. Any recorded identity is excluded by
+// construction: a stored pid, process group or start time keeps its fence until
+// liveness is resolved against the identity itself.
+func unrecordedWorkerStart(worker map[string]any) bool {
+	if stringValue(worker["state"]) != "starting" {
+		return false
+	}
+	attempted, explicit := worker["start_attempted"].(bool)
+	_, hasPID := worker["pid"]
+	_, hasStart := worker["start_time"]
+	_, hasGroup := worker["process_group"]
+	return explicit && attempted && !hasPID && !hasStart && !hasGroup
+}
+
 func sameWorkerScope(left, right *string) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil
@@ -993,7 +1017,10 @@ func (s *Service) reconcilePendingWorker(ctx context.Context, operationID string
 			return nil
 		}
 		if attempted {
-			return s.recoverAttemptedDestroyStart(ctx, operation, worker)
+			if operation.Action == "destroy" {
+				return s.recoverAttemptedDestroyStart(ctx, operation, worker)
+			}
+			return s.terminalizeUnrecordedWorkerStart(ctx, operation, worker)
 		}
 	}
 	if stringValue(worker["state"]) != "running" && !(stringValue(worker["state"]) == "finished" && stringValue(worker["error"]) != "") {
@@ -1047,7 +1074,7 @@ func (s *Service) recoverAttemptedDestroyStart(ctx context.Context, operation *s
 	if rearm && !carriedRecoveryWorker(operation.Response, worker) {
 		return reject()
 	}
-	if !s.resident || !fenced || !s.mutationAllowed() || s.activeOperationCount() != 0 || native.WorkerOperationID(ctx) != "" || operation.Action != "destroy" || operation.SessionID == nil || operation.Generation == nil {
+	if !fenced || operation.Action != "destroy" || operation.SessionID == nil || operation.Generation == nil {
 		return reject()
 	}
 	drained, err := s.releaseDrainOwned(ctx)
@@ -1091,13 +1118,9 @@ func (s *Service) recoverAttemptedDestroyStart(ctx context.Context, operation *s
 	if task == nil || task.State != stateDeleting || task.Generation != *operation.Generation {
 		return reject()
 	}
-	probe, ok := s.Guest.(recoveryQuiescence)
-	if !ok {
-		return reject()
-	}
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(s.Config.WorkerTimeoutSeconds)*time.Second)
 	defer cancel()
-	if err := probe.VerifyRecoveryQuiescence(checkCtx); err != nil {
+	if err := s.nativeRecoveryQuiescence(checkCtx); err != nil {
 		return reject()
 	}
 	if identified {
@@ -1135,6 +1158,72 @@ func (s *Service) recoverAttemptedDestroyStart(ctx context.Context, operation *s
 			return nil
 		})
 	})
+}
+
+// errNativeRecoveryUnfenced reports that the shared quiescence proof could not
+// be established, so no row may be closed on it.
+var errNativeRecoveryUnfenced = errors.New("native recovery quiescence is not verified")
+
+// recoveryFenced reports whether the caller holds one of the two exclusive
+// recovery boundaries: the resident startup reconciler or the scheduler-owned
+// maintenance round. Both hold the cross-process drain and maintenance locks,
+// so no other slot can dispatch or start native work while they run.
+func recoveryFenced(ctx context.Context) bool {
+	if fenced, _ := ctx.Value(startupRecoveryFenceContextKey{}).(bool); fenced {
+		return true
+	}
+	fenced, _ := ctx.Value(maintenanceRecoveryFenceContextKey{}).(bool)
+	return fenced
+}
+
+// nativeRecoveryQuiescence proves that the resident native authority has no
+// surviving control child process and no Incus background operation. It is the
+// shared process-absence evidence for every journal row whose allowed start
+// never recorded an outcome; the caller supplies the bounded context and must
+// still fence the row it intends to close.
+func (s *Service) nativeRecoveryQuiescence(ctx context.Context) error {
+	if !s.resident || !s.mutationAllowed() || s.activeOperationCount() != 0 || native.WorkerOperationID(ctx) != "" {
+		return errNativeRecoveryUnfenced
+	}
+	probe, ok := s.Guest.(recoveryQuiescence)
+	if !ok {
+		return errNativeRecoveryUnfenced
+	}
+	return probe.VerifyRecoveryQuiescence(ctx)
+}
+
+// terminalizeUnrecordedWorkerStart closes a pending operation whose native
+// start was allowed but whose outcome was never recorded, once the host proves
+// that no worker process can still own it. It reuses the destroy rearm path's
+// quiescence evidence instead of inventing a weaker proof, and it is only
+// reachable from a recovery boundary.
+//
+// The row is terminalized as an unknown outcome, never as success or failure:
+// the allowed start may have produced a partial native effect, so the journal
+// keeps the recorded worker evidence and records the quiescence basis. Any
+// recorded process identity keeps the row fenced, because a stored identity is
+// not proof that the process is gone, and a row whose host quiescence cannot be
+// proven stays pending with admission closed.
+func (s *Service) terminalizeUnrecordedWorkerStart(ctx context.Context, operation *state.Operation, worker map[string]any) error {
+	reject := protocol.NewError("state_unverified", "pending native worker start requires verified recovery", map[string]any{"operation_id": operation.OperationID})
+	if !recoveryFenced(ctx) || !unrecordedWorkerStart(worker) {
+		return reject
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(s.Config.WorkerTimeoutSeconds)*time.Second)
+	defer cancel()
+	if err := s.nativeRecoveryQuiescence(checkCtx); err != nil {
+		return reject
+	}
+	response := cloneMap(operation.Response)
+	response["outcome"] = "error"
+	response["error"] = protocol.NewError("operation_outcome_unknown", "the native start was allowed but recorded no outcome, and the host proves no worker process survives it", map[string]any{
+		"outcome_verified":           false,
+		"native_quiescence_verified": true,
+		"basis":                      "resident-systemd-and-incus-quiescence",
+		"recovery_blocker":           "native_effect_unknown",
+		"next_action":                "inspect the session state and reconcile any partial native effect; this journal row is terminal and must not be replayed",
+	})
+	return s.recordOperation(ctx, operation.OperationID, operation.Action, operation.SessionID, operation.Generation, response)
 }
 
 // carriedRecoveryWorker recognizes only the old exited-to-starting carryover
