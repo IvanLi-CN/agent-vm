@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -968,6 +969,9 @@ func TestMaintenanceTerminalizesUnrecordedWorkerStart(t *testing.T) {
 	if !ok || stringValue(worker["state"]) != "starting" || worker["start_attempted"] != true {
 		t.Fatalf("terminal write discarded the recorded worker evidence: %#v", operation.Response["worker"])
 	}
+	if _, reconciled := operation.Response["_historical_reconciled"]; reconciled {
+		t.Fatal("the terminal write claimed an operator reconciliation it never had")
+	}
 	if err := f.service.maintenanceAdmission(ctx); err != nil {
 		t.Fatalf("admission stayed closed after the terminal journal row: %v", err)
 	}
@@ -987,6 +991,19 @@ func TestMaintenanceTerminalizesUnrecordedWorkerStart(t *testing.T) {
 		if row, ok := item.(map[string]any); ok && stringValue(row["session_id"]) == "target" {
 			t.Fatalf("the slot still reports a pending operation, so deployd cannot stage: %#v", row)
 		}
+	}
+	unknown, ok := metrics["historical_unknown_operations"].([]any)
+	if !ok {
+		t.Fatalf("admin metrics reported no historical unknown list: %#v", metrics["historical_unknown_operations"])
+	}
+	listed := false
+	for _, item := range unknown {
+		if row, ok := item.(map[string]any); ok && stringValue(row["operation_id"]) == "pending-target" {
+			listed = true
+		}
+	}
+	if !listed {
+		t.Fatal("the terminal row was not retained as an unreconciled historical unknown")
 	}
 }
 
@@ -1038,8 +1055,12 @@ func TestMaintenanceKeepsUnrecordedWorkerStartFenced(t *testing.T) {
 			if stringValue(operation.Response["outcome"]) != "pending" {
 				t.Fatalf("an unproven start was resolved speculatively: %#v", operation.Response)
 			}
-			if err := f.service.ensureMaintenanceOperationResolved(ctx, "pending-target"); err == nil {
-				t.Fatal("the fenced row reported itself resolved while it is still pending")
+			cursor, cursorErr := f.store.MaintenanceCursor(ctx)
+			if cursorErr != nil {
+				t.Fatal(cursorErr)
+			}
+			if cursor.Reconcile.LastErrorCode != "state_unverified" {
+				t.Fatalf("the fenced round was not recorded: %#v", cursor.Reconcile)
 			}
 			if err := f.service.maintenanceAdmission(ctx); err == nil {
 				t.Fatal("admission opened while the worker start stayed unproven")
@@ -1137,15 +1158,16 @@ func TestUnrecordedWorkerStartRecoveryEvidence(t *testing.T) {
 	}
 }
 
-// A destroy row keeps its own rearm path: the terminal recovery never claims it,
-// and at its own startup boundary the target-state guard is what rejects the
-// row -- not an unreachable fence.
+// A destroy row keeps its own rearm path: at the startup boundary a deleting
+// target is rearmed (evidence recorded, row still pending), while the
+// maintenance boundary never claims it and records nothing.
 func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
 	for _, testCase := range []struct {
-		name  string
-		fence string
+		name    string
+		fence   string
+		rearmed bool
 	}{
-		{name: "startup-boundary-reaches-the-rearm-guards", fence: "startup"},
+		{name: "startup-boundary-rearms-the-destroy", fence: "startup", rearmed: true},
 		{name: "maintenance-boundary-never-claims-destroy", fence: "maintenance"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -1155,6 +1177,9 @@ func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
 				ctx = context.WithValue(ctx, startupRecoveryFenceContextKey{}, true)
 			} else {
 				ctx = context.WithValue(ctx, maintenanceRecoveryFenceContextKey{}, true)
+			}
+			if err := f.store.UpdateTask(ctx, "target", map[string]any{"state": stateDeleting, "updated_at": nowString(f.now)}); err != nil {
+				t.Fatal(err)
 			}
 			if err := f.store.SetMeta(ctx, "draining", "1"); err != nil {
 				t.Fatal(err)
@@ -1177,15 +1202,31 @@ func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
 			}
 
 			err = f.service.reconcilePendingWorker(ctx, "stuck-destroy")
-			if err == nil || protocol.AsError(err).Code != "state_unverified" {
-				t.Fatalf("destroy start recovery = %v, want state_unverified", err)
+			operation, loadErr := f.store.GetOperation(ctx, "stuck-destroy")
+			if loadErr != nil {
+				t.Fatal(loadErr)
 			}
-			operation, err := f.store.GetOperation(ctx, "stuck-destroy")
-			if err != nil {
-				t.Fatal(err)
+			if testCase.rearmed {
+				if err != nil {
+					t.Fatalf("startup rearm failed: %v", err)
+				}
+				if operation.Response["_worker_recovery_evidence"] == nil {
+					t.Fatal("rearm did not record its evidence")
+				}
+				worker, _ := operation.Response["worker"].(map[string]any)
+				if stringValue(worker["state"]) != "exited" {
+					t.Fatalf("rearm did not settle the worker evidence: %#v", worker)
+				}
+			} else {
+				if err == nil || protocol.AsError(err).Code != "state_unverified" {
+					t.Fatalf("the maintenance boundary handled a destroy row: %v", err)
+				}
+				if operation.Response["_worker_recovery_evidence"] != nil {
+					t.Fatal("the maintenance boundary wrote destroy rearm evidence")
+				}
 			}
 			if stringValue(operation.Response["outcome"]) != "pending" {
-				t.Fatalf("the destroy rearm path was bypassed: %#v", operation.Response)
+				t.Fatalf("the destroy row was terminalized instead of rearmed: %#v", operation.Response)
 			}
 		})
 	}
@@ -1208,5 +1249,61 @@ func TestStartupReconcileTerminalizesUnrecordedWorkerStart(t *testing.T) {
 	control, ok := operation.Response["error"].(map[string]any)
 	if stringValue(operation.Response["outcome"]) != "error" || !ok || stringValue(control["code"]) != "operation_outcome_unknown" {
 		t.Fatalf("startup recovery left the row unresolved: %#v", operation.Response)
+	}
+}
+
+// An operator reason is text: the handler must count characters, like protocol
+// validation does, not UTF-8 bytes.
+func TestHistoricalCleanupCountsReasonInCharacters(t *testing.T) {
+	f := unrecordedStartFixture(t, allowedStartWorker, true, true, nil)
+	ctx := context.Background()
+	if err := f.service.StartupReconcile(ctx); err != nil {
+		t.Fatalf("startup recovery failed: %v", err)
+	}
+	request := func(reason string) protocol.Request {
+		return protocol.Request{"operation_ids": []any{"pending-target"}, "reason": reason, "apply": false}
+	}
+
+	// 500 CJK characters are 1500 UTF-8 bytes; the documented limit is characters.
+	result, err := f.service.reconcileHistoricalUnknown(ctx, request(strings.Repeat("心", 500)))
+	if err != nil {
+		t.Fatalf("a 500-character reason was rejected: %v", err)
+	}
+	if result["dry_run"] != true || result["native_quiescence_verified"] != true {
+		t.Fatalf("unexpected preview result: %#v", result)
+	}
+	if _, err := f.service.reconcileHistoricalUnknown(ctx, request(strings.Repeat("心", 501))); err == nil || protocol.AsError(err).Code != "invalid_request" {
+		t.Fatalf("an over-limit reason was accepted: %v", err)
+	}
+}
+
+// The terminal write is action-agnostic apart from destroy, so a restart row with
+// the same evidence shape converges the same way.
+func TestUnrecordedWorkerStartTerminalizesNonAcquireActions(t *testing.T) {
+	f := unrecordedStartFixture(t, allowedStartWorker, true, true, nil)
+	ctx := context.WithValue(context.Background(), maintenanceRecoveryFenceContextKey{}, true)
+	request := protocol.Request{"protocol": protocol.Version, "action": "restart", "session_id": "target", "generation": int64(2), "operation_id": "stuck-restart"}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.RecordOperation(ctx, "stuck-restart", "restart", stringPointer("target"), generationPointer(2, true), map[string]any{
+		"outcome":         "pending",
+		"_request":        map[string]any(request),
+		"_request_digest": digest,
+		"worker":          allowedStartWorker(f),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.reconcilePendingWorker(ctx, "stuck-restart"); err != nil {
+		t.Fatalf("restart recovery failed: %v", err)
+	}
+	operation, err := f.store.GetOperation(ctx, "stuck-restart")
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, ok := operation.Response["error"].(map[string]any)
+	if stringValue(operation.Response["outcome"]) != "error" || !ok || stringValue(control["code"]) != "operation_outcome_unknown" {
+		t.Fatalf("restart row was not terminalized: %#v", operation.Response)
 	}
 }

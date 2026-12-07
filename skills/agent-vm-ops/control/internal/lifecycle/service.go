@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	sqlite "modernc.org/sqlite"
 
@@ -4714,7 +4715,7 @@ func (s *Service) reconcileHistoricalUnknown(ctx context.Context, request protoc
 		return nil, protocol.NewError("invalid_request", "operation_ids must contain between 1 and 32 operation IDs", nil)
 	}
 	reason := stringValue(request["reason"])
-	if reason == "" || len(reason) > 500 {
+	if reason == "" || utf8.RuneCountInString(reason) > 500 {
 		return nil, protocol.NewError("invalid_request", "reason is required and must be at most 500 characters", nil)
 	}
 	ids := make([]string, 0, len(rawIDs))
