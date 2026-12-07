@@ -1163,12 +1163,14 @@ func TestUnrecordedWorkerStartRecoveryEvidence(t *testing.T) {
 // maintenance boundary never claims it and records nothing.
 func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
 	for _, testCase := range []struct {
-		name    string
-		fence   string
-		rearmed bool
+		name        string
+		fence       string
+		targetState string
+		rearmed     bool
 	}{
-		{name: "startup-boundary-rearms-the-destroy", fence: "startup", rearmed: true},
-		{name: "maintenance-boundary-never-claims-destroy", fence: "maintenance"},
+		{name: "startup-boundary-rearms-the-destroy", fence: "startup", targetState: stateDeleting, rearmed: true},
+		{name: "maintenance-boundary-never-claims-destroy", fence: "maintenance", targetState: stateDeleting},
+		{name: "startup-boundary-keeps-a-non-deleting-target-pending", fence: "startup", targetState: statePreparing},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			f := unrecordedStartFixture(t, allowedStartWorker, true, true, nil)
@@ -1178,7 +1180,7 @@ func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
 			} else {
 				ctx = context.WithValue(ctx, maintenanceRecoveryFenceContextKey{}, true)
 			}
-			if err := f.store.UpdateTask(ctx, "target", map[string]any{"state": stateDeleting, "updated_at": nowString(f.now)}); err != nil {
+			if err := f.store.UpdateTask(ctx, "target", map[string]any{"state": testCase.targetState, "updated_at": nowString(f.now)}); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.store.SetMeta(ctx, "draining", "1"); err != nil {
@@ -1219,10 +1221,10 @@ func TestUnrecordedWorkerStartLeavesDestroyToItsRearmPath(t *testing.T) {
 				}
 			} else {
 				if err == nil || protocol.AsError(err).Code != "state_unverified" {
-					t.Fatalf("the maintenance boundary handled a destroy row: %v", err)
+					t.Fatalf("%s: a destroy row that cannot be rearmed was handled: %v", testCase.name, err)
 				}
 				if operation.Response["_worker_recovery_evidence"] != nil {
-					t.Fatal("the maintenance boundary wrote destroy rearm evidence")
+					t.Fatal("rearm evidence was written for a target that cannot be rearmed")
 				}
 			}
 			if stringValue(operation.Response["outcome"]) != "pending" {
