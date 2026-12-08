@@ -264,7 +264,7 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 
 	tasksPage, err := s.reconcileMaintenanceTaskPage(ctx, afterTaskID)
 	if err != nil {
-		if firstErr == nil {
+		if firstErr == nil || protocol.AsError(firstErr).Code == "operation_unverified" {
 			firstErr = err
 		}
 	}

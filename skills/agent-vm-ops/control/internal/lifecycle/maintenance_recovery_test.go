@@ -87,6 +87,9 @@ func TestMaintenanceTerminalizesDeadWorkerPendingOperation(t *testing.T) {
 				if roundErr == nil {
 					t.Fatal("round succeeded without quiescence")
 				}
+				if code := protocol.AsError(roundErr).Code; code != "startup_reconcile_required" {
+					t.Fatalf("round error = %s, want startup_reconcile_required", code)
+				}
 				if err := service.maintenanceAdmission(ctx); err == nil {
 					t.Fatal("admission reopened without quiescence")
 				}
@@ -121,6 +124,54 @@ func TestMaintenanceTerminalizesDeadWorkerPendingOperation(t *testing.T) {
 				t.Fatalf("ports = %#v, error = %v", ports, err)
 			}
 		})
+	}
+}
+
+func TestMaintenanceKeepsTaskPageFailureWhenPendingRowResolves(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "task-page-failure.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	lease := nowString(now.Add(time.Hour))
+	active := state.Task{TaskID: "active-peer", SessionID: "active-peer", Generation: 2, State: stateActive, InstanceName: "instance-active-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+	closing := state.Task{TaskID: "closing-peer", SessionID: "closing-peer", Generation: 1, State: stateClosing, InstanceName: "instance-closing-peer", CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+	for _, task := range []state.Task{active, closing} {
+		if err := store.InsertTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpsertPort(ctx, state.Port{TaskID: task.TaskID, Generation: task.Generation, PortName: "ssh", Protocol: "tcp", HostPort: 20000 + int64(len(task.TaskID)), VMPort: 22, DeviceName: "proxy-ssh-tcp", State: "active", CreatedAt: nowString(now)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	operationID := "dead-worker-port-remove"
+	request := protocol.Request{"protocol": protocol.Version, "action": "port-remove", "session_id": active.SessionID, "generation": active.Generation, "operation_id": operationID, "name": "ssh", "port_protocol": "tcp"}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOperation(ctx, operationID, "port-remove", &active.SessionID, &active.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}}); err != nil {
+		t.Fatal(err)
+	}
+	guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{stopErr: fmt.Errorf("stop failed")}, tasks: map[string]state.Task{active.InstanceName: active, closing.InstanceName: closing}}}
+	cfg := config.Defaults()
+	cfg.StateDB = store.Path()
+	cfg.Network = ""
+	cfg.NetworkACL = ""
+	service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir()})
+	service.MarkReady()
+	roundErr := service.RunMaintenance(ctx, maintenanceReconcileLane)
+	if roundErr == nil {
+		t.Fatal("round succeeded despite a task-page failure")
+	}
+	operation, err := store.GetOperation(ctx, operationID)
+	if err != nil || operation == nil || operation.Response["outcome"] != "error" {
+		t.Fatalf("operation = %#v, error = %v", operation, err)
+	}
+	if err := service.maintenanceAdmission(ctx); err == nil {
+		t.Fatal("admission reopened despite a task-page failure")
 	}
 }
 
