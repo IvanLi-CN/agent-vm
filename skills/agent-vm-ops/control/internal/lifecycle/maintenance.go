@@ -232,6 +232,7 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 			s.reconcilePendingAbsentDestroy,
 			s.recoverPending,
 			s.reconcileCachedReleases,
+			s.reconcileEffectiveAcquireOperations,
 			s.reconcileOrphanedAcquireOperations,
 		} {
 			if reconcileErr := reconcile(pendingCtx, one); reconcileErr != nil {
