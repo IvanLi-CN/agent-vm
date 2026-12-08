@@ -82,7 +82,7 @@ Backup 必须记录不早于最后可信提交的 coverage boundary；
 是否可回收按记录语义判定，不只看年龄：
 
 - `operations` 中 `success` 以及不携带 `operation_outcome_unknown` 的 `error` 属于终态，可回收；`pending` 永不回收。
-- 携带 `operation_outcome_unknown` 的 `operations` 记录在获得 `admin-reconcile-history` 的 `_historical_reconciled` 标记之前不可回收，因为启动准入、SQLite 迁移闸门和 deployd 静止检查都以它作为未决输入；标记之后按普通终态处理。
+- 携带 `operation_outcome_unknown` 的 `operations` 记录在获得 `admin-reconcile-history` 的 `_historical_reconciled` 标记之前不可回收，因为 SQLite 迁移闸门把未标记的 unknown 记录计为未决输入；它不阻塞准入或发布静止，标记之后按普通终态处理。
 - `operations` 中仍被同一 session 的更早 `pending` 记录当作后继承见证的 `success` 记录不可回收；删除见证会让该 pending 记录永久无法收敛。
 - `audit` 中指向未决 `operations` 记录（`pending` 或未标记 unknown）的事件不可回收。引用位置是 `detail_json` 的 `$.operation_id` 或 `$.detail.operation_id`；dispatch 审计记录也会写入 `$.operation_id`。
 - `management_operations` 中 `succeeded`、`failed` 可回收；`awaiting_upload`、`queued`、`running`、`reconciling`、`outcome_unknown` 不可回收。
@@ -208,6 +208,10 @@ Transport timeout 或 `outcome: pending` 表示 native effect 不确定，绝不
   由 owner 显式 `restart`、`release` 或 `destroy`；它不单独关闭无关 admission。
   pinned task 按[VM 保留 ADR](../../adr/0056-agent-vm-vm-hold-and-lease-bands.md)跳过重启核对。
   native 身份不匹配、状态不可读或处于过渡态时仍属于 stop condition，准入必须保持关闭。
+
+`worker` 为 `starting`、`start_attempted` 为 true 且没有 pid、process group 与 start time 的 pending row 属于同一类无法重派的记录：重放已越过 native barrier 的意图不可行，也没有目标围栏可以拒绝它。维护 lane 会在驻留 authority 证明没有存活子进程、Incus 没有后台操作之后自动把它记为 `error` 的 `operation_outcome_unknown`，并保留 worker 证据与静止依据；启动恢复使用同一判定。`destroy` 除外：它只在启动恢复中按目标已进入 `deleting` 且 release drain 由本次交接持有的 rearm 路径处理，维护轮不会终结它。这是终态写入，不重放原生意图，也不需要手工编辑 state database。准入仍按无失败扫描周期的既有规则恢复；deployd 的静止检查只看 `pending` 与 in-flight，因此该记录不再阻止 `stage`。
+
+该记录不阻塞准入，但它声明「原生效果可能已经发生」，所以 SQLite 到 rqlite 的迁移闸门会把它计为未决输入：运维者按上述核对步骤确认该会话的 task、native instance、port 与 lease 后，先用 `agent-vm admin reconcile-history --operation-ids ID[,ID...] --reason TEXT` 预览（只读预览不需要 session），确认选择的记录和原生静止证据无误后再加 `--apply` 打上 `_historical_reconciled` 标记，然后继续迁移或发布；`--apply` 需要一个 session 定位本地幂等日志，选项名、逗号分隔列表、字符上限和字段合同以[客户端 CLI 接口](contracts/cli.md)为单一来源。带进程身份、或无法证明静止的行不会自动终结，必须继续保持 `pending` 并保持准入关闭。
 
 ### 重新开放 admission
 

@@ -144,7 +144,7 @@ sudo "$deploy_cli" update --version '<semver>' --source-revision '<40-char-sourc
 
 需要指定文件时，在控制宿主的受保护目录放置正式完整包，并给同一命令添加 `--bundle /protected/path/release.tar`。若同时使用 `--server-file /protected/path/agent-vm-server`，该文件须与包内产物字节一致。两种输入都核对正式发布摘要、版本、源码和架构。使用[发布合同](../../docs/specs/agent-vm/contracts/release.md)中的恢复点门禁；收到 `backup_storage_exhausted` 时现役槽继续服务，不绕过门禁切换或回退。
 
-蓝绿事务只替换槽位产物，**不升级常驻的 deployd 自身**。更新成功后，命令会在 stderr 追加一行维护状态：`maintenance_binary` 为 `pending` 时，必须再执行下面两步，否则 deployd 仍以旧版本运行，新语义只生效一半。
+蓝绿事务只替换槽位产物，**不升级常驻的 deployd 自身**。更新成功后，命令会在 stderr 追加一行维护状态，把本次 release 的部署二进制（`slot_binary_version`）与宿主已安装的常驻二进制（`maintenance_binary_version`）逐字节比较：两者不同或无法确认相同时 `maintenance_binary` 为 `pending`，此时必须再执行下面两步，否则 deployd 仍以旧版本运行，新语义只生效一半。
 
 ```sh
 # 1) 用本次 release 的二进制替换常驻 maintenance 二进制(先确认版本一致)

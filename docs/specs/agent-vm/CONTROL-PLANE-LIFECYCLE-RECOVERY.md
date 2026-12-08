@@ -59,6 +59,8 @@ cached ── acquire ──> preparing ── native verified ──> active
 
 `pending_operation_id` 指向的 acquire 已被其他路径终结（或根本不存在）时，判定同样确定：被引用的 journal row 不可再变，被 `pin` 冻结在 `active` 的会话也不会让这次 scoped 对账重新可行，因此 `reconcileSession` 必须返回 `stale_target` 并带 `recovery_blocker=pending_acquire_settled` 的诊断，而不是 `operation_unverified`。该判定以上一段的前提为准：只有该 operation 自己记录了「native 工作从未开始」的 worker 证据才允许终结，否则保持 `pending` 并继续阻止准入。
 
+`worker` 记录为 `starting`、`start_attempted` 为 true 且不存在 pid、process group 与 start time 的 pending row 属于另一类：它已经越过 native barrier，因此既没有目标围栏可以确定性拒绝它，也不能按同一 operation 重放。维护轮与启动恢复这两个恢复边界必须复用 `recoverAttemptedDestroyStart` 已经采集的同一份静止证据——调用者不在 worker 派发内、驻留 native authority 没有存活子进程、Incus 没有后台操作——把它终结为 `error` 的 `operation_outcome_unknown`，保留原 worker 证据、静止依据与 `outcome_verified=false`，因此断言的是「结果未知」而不是成功或失败。任何已记录身份或无法证明的静止都必须保持 `pending` 并继续阻止准入；`destroy` 仍走自身要求目标已进入 `deleting` 与 release drain 归属的 rearm 路径。该终结解除准入与发布静止阻塞，因为该行不再计入 `pending_operations`；未标记 `_historical_reconciled` 的记录仍按运行手册的保留与迁移规则处理。
+
 ## Generation 与本地 journal 对账
 
 控制面返回的 `generation`、`state`、`lease_expires_at` 和 `pending_operation_count` 优先于客户端本地缓存。只有在 status 明确证明 task 为 `cached`、没有有效 lease、guest 不可用、pending operation count 为零且该计数完整时，客户端才可标记 local state stale；客户端发现 local generation 小于 server generation 时，也必须标记 local journal stale，保留原始文件供审计，但不得据此发送旧 generation mutation。

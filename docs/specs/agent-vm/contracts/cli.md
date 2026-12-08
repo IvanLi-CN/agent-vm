@@ -68,6 +68,7 @@ SSH 控制传输调用远端固定的 Go 请求适配器 `/opt/agent-vm-native/b
 | `admin session list` | 列出受管会话记录 |
 | `admin reconcile [--apply] [--explain]` / `admin gc [--apply] [--explain]` | 默认只预览；只有获授权的维护任务可以执行 `--apply` |
 | `admin reconcile-session --task-id ID --generation N --pending-operation-id ID [--apply] [--explain]` | 对指定任务、代次和单个未启动的 acquire 执行过期清理，保留缓存；默认只预览 |
+| `admin reconcile-history --operation-ids ID[,ID...] --reason TEXT [--apply] [--explain]` | 封存列出的历史 `operation_outcome_unknown` 记录；默认只预览，只有获授权的维护任务可以执行 `--apply` |
 
 `DURATION` 使用分钟或小时后缀，例如 `30m`、`90m`、`6h`。`acquire` 显式首租为 5 分钟至 6 小时；`renew` 显式增加量为 30 分钟至 6 小时，且以当前截止时间为基准、按当前时刻起的配置上限封顶。
 
@@ -90,6 +91,8 @@ SSH 控制传输调用远端固定的 Go 请求适配器 `/opt/agent-vm-native/b
 该动作不读取全局待恢复列表，不推进维护游标，不唤醒全局调度器，也不取消其他 acquire。它不会自动部署自身；控制器升级时的启动恢复属于独立的全局操作，必须单独核对授权。
 
 `admin-reconcile-history` 是受保护的运维动作，用于封存明确列出的历史 `operation_outcome_unknown` 记录。它要求 `operation_ids`、`reason` 和布尔值 `apply`。预览不写日志；执行前必须确认没有待处理或在途操作，且原生执行已静止。它只添加 `_historical_reconciled` 审计标记，保留原请求、错误和结果证据；不重放或删除操作，也不修改任务、租约、代次及资源。证据不足时拒绝执行。
+
+客户端命令是 `agent-vm admin reconcile-history --operation-ids ID[,ID...] --reason TEXT [--apply]`。`--operation-ids` 接收 1 至 32 个以逗号分隔的操作 ID，每项不超过 160 个字符，且不得包含空项或重复项；`--reason` 必填，不能只由空白组成，且不超过 500 个字符；`--apply` 是唯一的写入开关。预览不携带 `operation_id`，也不创建本地操作日志；`--apply` 使用自己的幂等操作 ID（省略时由客户端生成），因此同一操作 ID 的重试按幂等合同重放已记录的标记结果。该动作是全局动作，控制端不读取 `session_id`，所以预览不需要 session（请求不携带 `session_id`，除非显式给出 `--session-id` 或设置了 `AGENT_VM_SESSION_ID`）；`--apply` 需要一个 session（`--session-id` 或 `AGENT_VM_SESSION_ID`）来定位本地幂等操作日志。字段与服务端边界的单一来源是本节；失败时的选项错误为 `invalid_request`，未知或不完整的命令为 `unknown_command`。
 
 ### 镜像绑定
 
@@ -136,13 +139,13 @@ SSH 控制传输调用远端固定的 Go 请求适配器 `/opt/agent-vm-native/b
 
 <a id="request-与-response"></a>
 
-会话请求包含 `protocol`、`action` 和 `session_id`；变更请求还包含 `generation` 和 `operation_id`。无会话的只读动作 `admin-metrics` 省略 `session_id` 和 `operation_id`。待处理操作可以包含 acquire 绑定的任务 ID；恢复证据必须同时匹配任务、会话和代次。
+会话动作（`status`、`acquire`、`renew`、`release`、`destroy`、`restart`、`resize`、`ssh-info`、`port-add`、`port-list`、`port-remove`、`pin`、`unpin`、`admin-reconcile-session`、`drain-enter`、`drain-exit`，其中 drain 进入/退出以会话名作为持有者）的请求必须包含 `protocol`、`action` 和 `session_id`；变更请求还包含 `generation` 和 `operation_id`，缺少 session 时在发起请求前失败。全局动作（`doctor`、`admin-status`、`admin-session-list`、`drain-status`、`admin-reconcile`、`admin-gc`、`admin-reconcile-history`）不要求 `session_id`，只有显式给出 `--session-id` 或设置了 `AGENT_VM_SESSION_ID` 时才携带；`admin-metrics` 与 `image-list` 仍然拒绝 `session_id` 并省略 `operation_id`。全局动作的 `--apply` 写路径需要一个 session 来定位本地幂等操作日志（缺少时客户端在发出写请求前报 `missing_session`）。待处理操作可以包含 acquire 绑定的任务 ID；恢复证据必须同时匹配任务、会话和代次。
 
 成功响应包含 `ok`、`protocol`、`server_time`、`action`、`session_id`、`generation`、`operation_id`、`outcome`、`result` 和响应 schema、语义版本，可包含结构化 `warnings`。客户端终结本地操作日志前，必须匹配请求提供的所有身份字段，包括 `generation`。旧控制端省略元数据的兼容规则以当前实现为准，并且必须显式报告警告；不能据此放宽新协议的校验。
 
 错误诊断以 JSON 写入标准错误，并使用非零退出码。控制端错误响应必须含 `ok: false`、`protocol`、已提供的请求身份字段及结构化 `error`。匹配的 JSON 错误不能被 SSH 标准错误重复打印；其他诊断仍受长度限制。
 
-会话变更失败时，默认诊断包含状态、任务、代次、租约、原生执行验证和恢复阻断原因。`--explain` 才增加有界的指标摘要与指定会话恢复预览。字段缺失或旧控制端不支持时，标记 `diagnosis_completeness: partial`，不能宣告恢复成功。`admin reconcile` 和 `admin gc` 默认预览不携带变更意图或创建本地日志，只有 `--apply` 才创建。
+会话变更失败时，默认诊断包含状态、任务、代次、租约、原生执行验证和恢复阻断原因。`--explain` 才增加有界的指标摘要与指定会话恢复预览。字段缺失或旧控制端不支持时，标记 `diagnosis_completeness: partial`，不能宣告恢复成功。`admin reconcile`、`admin gc` 和 `admin reconcile-history` 默认预览不携带变更意图或创建本地日志，只有 `--apply` 才创建。
 
 租约未到期而返回 `stale_target` 时，以控制端 `error.detail.diagnosis` 为准，包含 `recovery_allowed=false`、`recovery_blocker=lease_unexpired`、`lease_expires_at`、目标任务、会话、代次及 `retry_condition`。只有控制端确认不可能发生原生变更时，才标记 `error.detail.outcome_verified`；原生执行或持久状态仍不确定时，操作继续待确认。
 
