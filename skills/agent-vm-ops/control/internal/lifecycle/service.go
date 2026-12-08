@@ -399,7 +399,7 @@ func (s *Service) mutationContext(ctx context.Context) (context.Context, func(),
 func (s *Service) mutationBudget(action string) time.Duration {
 	seconds := s.Config.WorkerTimeoutSeconds * 3
 	switch action {
-	case "drain-enter", "drain-exit", "admin-gc", "admin-reconcile", "admin-reconcile-history", "timer-reconcile", "timer-age-gc", "acquire", "release", "destroy", "admin-reconcile-session":
+	case "drain-enter", "drain-exit", "admin-gc", "admin-reconcile", "admin-reconcile-history", "timer-reconcile", "timer-age-gc", "timer-expire", "acquire", "release", "destroy", "admin-reconcile-session":
 		seconds = s.Config.DrainTimeoutSeconds
 	}
 	if seconds <= 0 {
@@ -2375,10 +2375,6 @@ func (s *Service) terminalizeDeadWorkerOperations(ctx context.Context, pending [
 	if !recoveryFenced(ctx) || native.WorkerOperationID(ctx) != "" {
 		return nil
 	}
-	probe, ok := s.Guest.(recoveryQuiescence)
-	if !ok {
-		return nil
-	}
 	quiescenceChecked := false
 	for _, operation := range pending {
 		if s.operationActive(operation.OperationID) {
@@ -2411,7 +2407,7 @@ func (s *Service) terminalizeDeadWorkerOperations(ctx context.Context, pending [
 		}
 		if !quiescenceChecked {
 			checkCtx, cancel := context.WithTimeout(ctx, time.Duration(s.Config.WorkerTimeoutSeconds)*time.Second)
-			checkErr := probe.VerifyRecoveryQuiescence(checkCtx)
+			checkErr := s.nativeRecoveryQuiescence(checkCtx)
 			cancel()
 			if checkErr != nil {
 				return protocol.NewError("startup_reconcile_required", "dead-worker journal quiescence could not be verified", map[string]any{"outcome_verified": false, "cause": checkErr.Error()})

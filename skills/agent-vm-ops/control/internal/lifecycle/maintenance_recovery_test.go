@@ -73,7 +73,7 @@ func TestMaintenanceTerminalizesDeadWorkerPendingOperation(t *testing.T) {
 			cfg.StateDB = store.Path()
 			cfg.Network = ""
 			cfg.NetworkACL = ""
-			service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir()})
+			service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
 			service.MarkReady()
 			roundErr := service.RunMaintenance(ctx, maintenanceReconcileLane)
 			operation, err := store.GetOperation(ctx, operationID)
@@ -160,7 +160,7 @@ func TestMaintenanceKeepsTaskPageFailureWhenPendingRowResolves(t *testing.T) {
 	cfg.StateDB = store.Path()
 	cfg.Network = ""
 	cfg.NetworkACL = ""
-	service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir()})
+	service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
 	service.MarkReady()
 	roundErr := service.RunMaintenance(ctx, maintenanceReconcileLane)
 	if roundErr == nil {

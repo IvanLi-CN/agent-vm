@@ -270,7 +270,10 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 	}
 	page.nextTaskID = tasksPage.nextTaskID
 	page.taskCursorUpdated = tasksPage.taskCursorUpdated
-	terminalCtx, cancelTerminal := context.WithTimeout(ctx, maintenanceBudget/4)
+	// The page context may already be spent by the pending and task pages. The
+	// terminalization lane must still get a live slice: drop the parent deadline
+	// (values, including the recovery fence, are preserved) and bound it anew.
+	terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), maintenanceBudget)
 	if terminalErr := s.terminalizeDeadWorkerOperations(terminalCtx, pending); terminalErr != nil {
 		if firstErr == nil || protocol.AsError(firstErr).Code == "operation_unverified" {
 			firstErr = terminalErr
