@@ -55,6 +55,10 @@ func (s *Service) RunMaintenance(ctx context.Context, lane string) error {
 	}
 	workCtx, stopMutationWatch, mutationLost := s.mutationContext(ctx)
 	defer stopMutationWatch()
+	// This round holds the cross-process drain and maintenance locks, so it is a
+	// recovery boundary: a pending start whose process absence the native
+	// authority can prove may be terminalized from here.
+	workCtx = context.WithValue(workCtx, maintenanceRecoveryFenceContextKey{}, true)
 
 	now := s.Clock().UTC()
 	cursor, err := s.Store.MaintenanceCursor(workCtx)

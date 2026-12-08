@@ -14,8 +14,9 @@ const HELP = `Usage: agent-vm [--host ALIAS] [--session-id ID] COMMAND [OPTIONS]
 Commands: version, help, doctor, status, acquire, renew, release, destroy, restart,
   pin, unpin, resize, ssh-info, ssh, exec -- ARGV, sync --name NAME, upload SOURCE DESTINATION,
   download SOURCE DESTINATION, export PATH, port add|list|remove,
-  admin status|metrics|session list|drain enter|status|exit|reconcile|reconcile-session|gc.
+  admin status|metrics|session list|drain enter|status|exit|reconcile|reconcile-session|reconcile-history|gc.
 Scoped reconciliation: --session-id ID --task-id ID --generation N --pending-operation-id ID [--apply].
+Historical unknown cleanup: admin reconcile-history --operation-ids ID[,ID...] --reason TEXT [--apply].
 Image selection: acquire --image NAME_OR_FULL_FINGERPRINT; image list.
 Mutation options: --operation-id ID. Resource options: --cpu N --memory SIZE --disk SIZE.
 Lease options: acquire --lease 5m..6h; renew --lease 30m..6h.
@@ -35,6 +36,7 @@ const paths: Record<string, string[]> = {
   "admin drain enter": ["explain"], "admin drain status": [], "admin drain exit": ["explain"],
   "admin reconcile": ["apply", "operation-id", "explain"], "admin gc": ["apply", "operation-id", "explain"],
   "admin reconcile-session": ["task-id", "generation", "pending-operation-id", "apply", "operation-id", "explain"],
+  "admin reconcile-history": ["operation-ids", "reason", "apply", "operation-id", "explain"],
   "config init": [], "config list": [], "config host add": ["transport", "control-host", "ca-file", "token-env", "token-file", "ssh-config", "identity-file", "known-hosts"], "config host set-default": [], "config project bind": [],
 };
 export interface Args { command: string; options: Data; positional: string[]; rest: string[]; }
@@ -74,6 +76,16 @@ export function parseSize(value: string, memory: boolean): number | bigint {
   const n = BigInt(m[1]) * (memory && /^g/i.test(m[2]) ? 1024n : 1n);
   return n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : n;
 }
+// Historical unknown cleanup names the exact journal rows to seal, so the list
+// is comma separated, bounded to the server's 1-32 window, and never silent
+// about an empty, overlong or repeated entry.
+export function parseOperationIds(value: unknown): string[] {
+  if (typeof value !== "string" || !value) fail("invalid_request", "admin reconcile-history requires --operation-ids ID[,ID...]");
+  const ids = value.split(",");
+  if (ids.length > 32 || ids.some(id => !/^[A-Za-z0-9_.:@/-]{1,160}$/.test(id))) fail("invalid_request", "--operation-ids must be 1-32 operation IDs of at most 160 characters, separated by commas");
+  if (new Set(ids).size !== ids.length) fail("invalid_request", "--operation-ids must not repeat an operation ID");
+  return ids;
+}
 export function parseDuration(value: string, minimumSeconds: number, maximumSeconds: number): number {
   const match = /^(\d+)(m|h)$/i.exec(value);
   if (!match) fail("invalid_request", "duration must use minutes (m) or hours (h), for example 30m or 6h");
@@ -100,7 +112,9 @@ export async function dispatch(args: Args, client = new Client(), native = inher
   applyHostSelection(selection, client.env);
   if (cmd === "image list") { if (o["session-id"] !== undefined) fail("invalid_request", "image list does not accept --session-id"); return client.request("image-list", { session: null }); }
   if (cmd === "admin metrics") { if (o["session-id"] !== undefined) fail("invalid_request", "admin metrics does not accept --session-id"); return client.request("admin-metrics", { session: null }); }
-  const session = sessionId(o["session-id"], !["doctor", "admin metrics"].includes(cmd), client.env);
+  // Global actions read no session: the control plane requires a session_id only for
+  // session actions, so these commands carry none unless the operator names one.
+  const session = sessionId(o["session-id"], !["doctor", "admin metrics", "admin status", "admin session list", "admin drain status", "admin reconcile", "admin gc", "admin reconcile-history"].includes(cmd), client.env);
   if (session && typeof o.host !== "string" && cmd !== "acquire") {
     try {
       const saved = client.state(session);
@@ -186,7 +200,22 @@ export async function dispatch(args: Args, client = new Client(), native = inher
       try {
         return await client.request("admin-" + action, { session, generation: 0, write: apply, operationId: apply ? o["operation-id"] : undefined, fields: { apply } });
       } catch (error) {
-        throw await attachDiagnosis(error, client, session!, apply ? o["operation-id"] : undefined, !!o.explain);
+        // A global action without a session has no session-scoped diagnosis to read.
+        if (session === null) throw error;
+        throw await attachDiagnosis(error, client, session, apply ? o["operation-id"] : undefined, !!o.explain);
+      }
+    }
+    if (action === "reconcile-history") {
+      const apply = !!o.apply;
+      if (!apply && o["operation-id"] !== undefined) fail("invalid_request", "dry run does not accept --operation-id");
+      if (typeof o.reason !== "string" || !o.reason.trim() || [...o.reason].length > 500) fail("invalid_request", "admin reconcile-history requires --reason TEXT of at most 500 characters");
+      const fields = { operation_ids: parseOperationIds(o["operation-ids"]), reason: o.reason, apply };
+      try {
+        return await client.request("admin-reconcile-history", { session, generation: 0, write: apply, operationId: apply ? o["operation-id"] : undefined, fields });
+      } catch (error) {
+        // A global action without a session has no session-scoped diagnosis to read.
+        if (session === null) throw error;
+        throw await attachDiagnosis(error, client, session, apply ? o["operation-id"] : undefined, !!o.explain);
       }
     }
     if (action === "status" || action === "session list") return client.request(action === "status" ? "admin-status" : "admin-session-list", { session });

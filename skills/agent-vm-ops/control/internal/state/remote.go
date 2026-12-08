@@ -2728,7 +2728,10 @@ func countMigrationBlockingOperations(ctx context.Context, db *sql.DB) (int, err
 		}
 		if outcome == "error" {
 			errorValue, _ := response["error"].(map[string]any)
-			if code, _ := errorValue["code"].(string); code == "operation_outcome_unknown" {
+			code, _ := errorValue["code"].(string)
+			// An unknown outcome blocks migration until an operator reconciles it;
+			// MarkHistoricalUnknownReconciled records that evidence marker.
+			if code == "operation_outcome_unknown" && response["_historical_reconciled"] == nil {
 				blocking++
 			}
 		}

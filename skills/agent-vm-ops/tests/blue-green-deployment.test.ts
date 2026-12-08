@@ -193,6 +193,24 @@ test("CA generation and state preflight require operator evidence", () => {
     signedEvidence(blockedEvidence, evidencePayload(blockedSource, "blocked-0001"), signer.privateKey);
     const blocked = run([process.execPath, resolve(root, "skills/agent-vm-ops/scripts/agent_vm_state_migration.ts"), "preflight", "--source", blockedSource, "--evidence", blockedEvidence, "--evidence-public-key", signer.publicKey, "--output-dir", join(temporaryRoot, "blocked-output")]);
     expect(blocked.exitCode).not.toBe(0);
+
+    // An operator-reconciled unknown row no longer blocks the preflight; the same
+    // row without the marker still does.
+    const reconciledSource = join(temporaryRoot, "reconciled-unknown.sqlite3");
+    const reconciledDatabase = run(["python3", "-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(\"CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('state_epoch','epoch-1'); CREATE TABLE tasks (session_id TEXT NOT NULL, generation INTEGER NOT NULL); INSERT INTO tasks VALUES ('session-1',7); CREATE TABLE operations (operation_id TEXT, response_json TEXT); INSERT INTO operations VALUES ('unknown-reconciled', '{\\\"outcome\\\":\\\"error\\\",\\\"error\\\":{\\\"code\\\":\\\"operation_outcome_unknown\\\"},\\\"_historical_reconciled\\\":{\\\"status\\\":\\\"reconciled\\\"}}');\"); c.commit(); c.close()", reconciledSource]);
+    expect(reconciledDatabase.exitCode).toBe(0);
+    const reconciledEvidence = join(temporaryRoot, "reconciled-evidence.json");
+    signedEvidence(reconciledEvidence, evidencePayload(reconciledSource, "reconciled-0001"), signer.privateKey);
+    const reconciled = run([process.execPath, resolve(root, "skills/agent-vm-ops/scripts/agent_vm_state_migration.ts"), "preflight", "--source", reconciledSource, "--evidence", reconciledEvidence, "--evidence-public-key", signer.publicKey, "--output-dir", join(temporaryRoot, "reconciled-output")]);
+    expect(reconciled.exitCode).toBe(0);
+
+    const unreconciledSource = join(temporaryRoot, "unreconciled-unknown.sqlite3");
+    const unreconciledDatabase = run(["python3", "-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(\"CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('state_epoch','epoch-1'); CREATE TABLE tasks (session_id TEXT NOT NULL, generation INTEGER NOT NULL); INSERT INTO tasks VALUES ('session-1',7); CREATE TABLE operations (operation_id TEXT, response_json TEXT); INSERT INTO operations VALUES ('unknown-unreconciled', '{\\\"outcome\\\":\\\"error\\\",\\\"error\\\":{\\\"code\\\":\\\"operation_outcome_unknown\\\"}}');\"); c.commit(); c.close()", unreconciledSource]);
+    expect(unreconciledDatabase.exitCode).toBe(0);
+    const unreconciledEvidence = join(temporaryRoot, "unreconciled-evidence.json");
+    signedEvidence(unreconciledEvidence, evidencePayload(unreconciledSource, "unreconciled-0001"), signer.privateKey);
+    const unreconciled = run([process.execPath, resolve(root, "skills/agent-vm-ops/scripts/agent_vm_state_migration.ts"), "preflight", "--source", unreconciledSource, "--evidence", unreconciledEvidence, "--evidence-public-key", signer.publicKey, "--output-dir", join(temporaryRoot, "unreconciled-output")]);
+    expect(unreconciled.exitCode).not.toBe(0);
   } finally {
     rmSync(temporaryRoot, { recursive: true, force: true });
   }

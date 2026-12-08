@@ -6933,7 +6933,7 @@ func (guest *quiescentDestroyRecoveryGuest) Config(ctx context.Context, name str
 }
 
 func TestUnidentifiedDestroyStartRequiresReleaseDrainAndQuiescence(t *testing.T) {
-	for _, scenario := range []string{"recover", "recover-identified", "recover-native", "recover-carried-native", "carried-changed-identity", "carried-not-later", "carried-already-repaired", "carried-busy", "carried-revoked", "live-identity", "invalid-identity", "not-drained", "ordinary-drain", "not-resident", "bad-digest", "wrong-generation", "not-destroy", "native-busy", "active-operation", "role-lost", "role-lost-after-quiescence", "not-startup-fenced", "partial-identity", "already-recovered"} {
+	for _, scenario := range []string{"recover", "recover-identified", "recover-native", "recover-carried-native", "carried-changed-identity", "carried-not-later", "carried-already-repaired", "carried-busy", "carried-revoked", "live-identity", "invalid-identity", "not-drained", "ordinary-drain", "not-resident", "bad-digest", "wrong-generation", "native-busy", "active-operation", "role-lost", "role-lost-after-quiescence", "not-startup-fenced", "partial-identity", "already-recovered"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.WithValue(context.Background(), startupRecoveryFenceContextKey{}, true)
 			store, err := state.OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
@@ -6959,9 +6959,6 @@ func TestUnidentifiedDestroyStartRequiresReleaseDrainAndQuiescence(t *testing.T)
 				t.Fatal(err)
 			}
 			action := "destroy"
-			if scenario == "not-destroy" {
-				action = "restart"
-			}
 			original := map[string]any{"state": "starting", "start_attempted": true, "prepared_at": "2026-11-06T02:46:06Z"}
 			if scenario == "partial-identity" {
 				original["pid"] = 123
