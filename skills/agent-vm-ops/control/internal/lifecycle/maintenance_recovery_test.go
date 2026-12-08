@@ -3,54 +3,124 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/config"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/native"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/protocol"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/state"
 )
 
 func TestMaintenanceTerminalizesDeadWorkerPendingOperation(t *testing.T) {
-	f := newScopedFixture(t)
-	guest := &quiescentScopedGuest{scopedGuest: f.guest}
-	f.service = New(f.store, f.service.Config, Options{Guest: guest, Clock: func() time.Time { return f.now }})
-	f.service.MarkReady()
-	ctx := context.Background()
-	session := "active-peer"
-	generation := int64(2)
-	operationID := "dead-worker-port-remove"
-	request := protocol.Request{"protocol": protocol.Version, "action": "port-remove", "session_id": session, "generation": generation, "operation_id": operationID, "name": "ssh", "port_protocol": "tcp"}
-	digest, err := protocol.Digest(request)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name          string
+		worker        func(time.Time) map[string]any
+		quiescenceErr error
+		wantPending   bool
+	}{
+		{
+			name: "finished",
+			worker: func(now time.Time) map[string]any {
+				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}
+			},
+		},
+		{
+			name: "exited with observation",
+			worker: func(now time.Time) map[string]any {
+				return map[string]any{"state": "exited", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "observed_at": nowString(now)}
+			},
+		},
+		{
+			name: "quiescence unproven",
+			worker: func(now time.Time) map[string]any {
+				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}
+			},
+			quiescenceErr: fmt.Errorf("native work remains"),
+			wantPending:   true,
+		},
 	}
-	worker := map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(f.now)}
-	if err := f.store.RecordOperation(ctx, operationID, "port-remove", &session, &generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": worker}); err != nil {
-		t.Fatal(err)
-	}
-	for range 3 {
-		_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
-		f.now = f.now.Add(65 * time.Second)
-	}
-	operation, err := f.store.GetOperation(ctx, operationID)
-	if err != nil || operation == nil || operation.Response["outcome"] != "error" {
-		t.Fatalf("operation = %#v, error = %v", operation, err)
-	}
-	control, ok := operation.Response["error"].(map[string]any)
-	if !ok || control["code"] != "operation_outcome_unknown" {
-		t.Fatalf("error = %#v", operation.Response["error"])
-	}
-	if operation.Response["_request"] == nil || operation.Response["worker"] == nil {
-		t.Fatal("original request or worker evidence was lost")
-	}
-	pending, err := f.store.PendingOperations(ctx)
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("pending = %#v, error = %v", pending, err)
-	}
-	if err := f.service.maintenanceAdmission(ctx); err != nil {
-		t.Fatalf("admission = %v", err)
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			store, err := state.OpenForTest(filepath.Join(t.TempDir(), "dead-worker.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			ctx := context.Background()
+			lease := nowString(now.Add(time.Hour))
+			task := state.Task{TaskID: "active-peer", SessionID: "active-peer", Generation: 2, State: stateActive, InstanceName: "instance-active-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+			if err := store.InsertTask(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.UpsertPort(ctx, state.Port{TaskID: task.TaskID, Generation: task.Generation, PortName: "ssh", Protocol: "tcp", HostPort: 20000, VMPort: 22, DeviceName: "proxy-ssh-tcp", State: "active", CreatedAt: nowString(now)}); err != nil {
+				t.Fatal(err)
+			}
+			operationID := "dead-worker-port-remove"
+			request := protocol.Request{"protocol": protocol.Version, "action": "port-remove", "session_id": task.SessionID, "generation": task.Generation, "operation_id": operationID, "name": "ssh", "port_protocol": "tcp"}
+			digest, err := protocol.Digest(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RecordOperation(ctx, operationID, "port-remove", &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": testCase.worker(now)}); err != nil {
+				t.Fatal(err)
+			}
+			guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{}, tasks: map[string]state.Task{task.InstanceName: task}}, quiescenceErr: testCase.quiescenceErr}
+			cfg := config.Defaults()
+			cfg.StateDB = store.Path()
+			cfg.Network = ""
+			cfg.NetworkACL = ""
+			service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir()})
+			service.MarkReady()
+			roundErr := service.RunMaintenance(ctx, maintenanceReconcileLane)
+			operation, err := store.GetOperation(ctx, operationID)
+			if err != nil || operation == nil {
+				t.Fatalf("operation = %#v, error = %v", operation, err)
+			}
+			if testCase.wantPending {
+				if operation.Response["outcome"] != "pending" {
+					t.Fatalf("outcome = %#v, want pending", operation.Response["outcome"])
+				}
+				if roundErr == nil {
+					t.Fatal("round succeeded without quiescence")
+				}
+				if err := service.maintenanceAdmission(ctx); err == nil {
+					t.Fatal("admission reopened without quiescence")
+				}
+				return
+			}
+			if roundErr != nil {
+				t.Fatalf("round = %v", roundErr)
+			}
+			if operation.Response["outcome"] != "error" {
+				t.Fatalf("outcome = %#v, want error", operation.Response["outcome"])
+			}
+			control, ok := operation.Response["error"].(map[string]any)
+			if !ok || control["code"] != "operation_outcome_unknown" {
+				t.Fatalf("error = %#v", operation.Response["error"])
+			}
+			if operation.Response["_request"] == nil || operation.Response["worker"] == nil {
+				t.Fatal("original request or worker evidence was lost")
+			}
+			pending, err := store.PendingOperations(ctx)
+			if err != nil || len(pending) != 0 {
+				t.Fatalf("pending = %#v, error = %v", pending, err)
+			}
+			if err := service.maintenanceAdmission(ctx); err != nil {
+				t.Fatalf("admission = %v", err)
+			}
+			current, err := store.GetTask(ctx, map[string]any{"task_id": task.TaskID})
+			if err != nil || current == nil || current.State != stateActive || current.LeaseExpiresAt == nil {
+				t.Fatalf("task = %#v, error = %v", current, err)
+			}
+			ports, err := store.ListPorts(ctx, task.TaskID)
+			if err != nil || len(ports) != 1 {
+				t.Fatalf("ports = %#v, error = %v", ports, err)
+			}
+		})
 	}
 }
 

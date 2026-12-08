@@ -251,21 +251,9 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 		page.nextOperationID = pending[index].OperationID
 		page.operationCursorUpdated = true
 	}
-	if reconcileErr := s.reconcileSupersededOperations(ctx, pending); reconcileErr != nil && firstErr == nil {
-		firstErr = reconcileErr
-	}
-	terminalCtx, cancelTerminal := context.WithTimeout(ctx, maintenanceBudget/4)
-	if terminalErr := s.terminalizeDeadWorkerOperations(terminalCtx, pending); terminalErr != nil && firstErr == nil {
-		firstErr = terminalErr
-	}
-	cancelTerminal()
-	if firstErr != nil && protocol.AsError(firstErr).Code == "operation_unverified" {
-		remaining, remainingErr := s.Store.PendingOperations(ctx)
-		if remainingErr != nil {
-			return page, s.sqliteError(remainingErr)
-		}
-		if len(remaining) == 0 {
-			firstErr = nil
+	if reconcileErr := s.reconcileSupersededOperations(ctx, pending); reconcileErr != nil {
+		if firstErr == nil || protocol.AsError(firstErr).Code == "operation_unverified" {
+			firstErr = reconcileErr
 		}
 	}
 	if !morePending && (len(pending) == 0 || page.nextOperationID == pending[len(pending)-1].OperationID) {
@@ -282,6 +270,19 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 	}
 	page.nextTaskID = tasksPage.nextTaskID
 	page.taskCursorUpdated = tasksPage.taskCursorUpdated
+	terminalCtx, cancelTerminal := context.WithTimeout(ctx, maintenanceBudget/4)
+	if terminalErr := s.terminalizeDeadWorkerOperations(terminalCtx, pending); terminalErr != nil {
+		if firstErr == nil || protocol.AsError(firstErr).Code == "operation_unverified" {
+			firstErr = terminalErr
+		}
+	}
+	cancelTerminal()
+	if firstErr != nil && !morePending && protocol.AsError(firstErr).Code == "operation_unverified" {
+		remaining, _, remainingErr := s.Store.PendingOperationsPageAfter(ctx, "", "", 1)
+		if remainingErr == nil && len(remaining) == 0 {
+			firstErr = nil
+		}
+	}
 	return page, firstErr
 }
 

@@ -31,7 +31,7 @@
 
 选择自动终结而不是永久保持 pending：代价是把一个确定性拒绝误判为「无 native effect」的风险，收益是整个控制面的准入不再被一条无法收敛的 row 永久关闭。
 
-第 8 条把可用性放在「等待 task 离开 active」之上：代价是可能留下一个需要后续清理的原生对象，收益是任何单条 pending row 都不能永久关闭整机准入。终结结果始终是 `operation_outcome_unknown`，且不修改原生状态，因此不会把不确定效果伪装成成功。
+第 8 条把可用性放在「等待 task 离开 active」之上：代价是可能留下一个需要后续清理的原生对象，收益是死 worker 且宿主静止的单条 pending row 不能永久关闭整机准入。worker 仍存活、身份无法验证或静止无法证明的 row 仍保持 `pending` 并关闭准入。终结结果始终是 `operation_outcome_unknown`，且不修改原生状态，因此不会把不确定效果伪装成成功。
 
 风险由两条约束限制：拒绝码只来自 native barrier 之前的围栏，且 `outcome_verified` / `phase` 的显式不确定证据仍然优先。放行 scoped 重试并不放宽 worker 身份校验——它要求比既有 `admin-reconcile` 路径更严格的「没有留下进程」证据，并且真正的安全证明仍由重新执行的分发本身给出，而不是由重试决定。
 
