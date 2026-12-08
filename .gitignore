@@ -47,3 +47,7 @@ docs-site/storybook-static/
 docs-site/public/assets/sources/
 docs-site/test-results/
 docs-site/playwright-report/
+
+# Poster model outputs stay local; published posters are committed.
+brand/posters/raw/
+brand/social/raw/

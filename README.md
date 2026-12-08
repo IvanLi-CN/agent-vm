@@ -20,6 +20,8 @@ The [system architecture](docs/architecture/system.md) is the single architectur
 - `docs/specs/agent-vm/` contains the public behavior and protocol contracts.
 - `docs/adr/` contains the accepted lifecycle, transport, recovery and runtime
   decisions.
+- `brand/` contains the Logo sources, the brand sheet and the published 4:5
+  posters in light and dark, English and Chinese.
 
 See the [documentation guide](docs/README.md) for architecture, specifications, decisions and operations.
 
