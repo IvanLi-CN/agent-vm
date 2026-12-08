@@ -19,7 +19,7 @@
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | 发布正文 | 开发、测试和贡献入口。 |
 | [GLOSSARY.md](../GLOSSARY.md) | 发布正文 | 会话、租约、镜像、发布等领域术语。 |
 | [DESIGN.md](../DESIGN.md) | 发布正文 | 管理台和 Web 表面的设计基线。 |
-| [brand/README.md](../brand/README.md) | 索引访问 | Logo 矢量源、4:5 海报的规格与制作口径，以及应用构建副本的同步边界。 |
+| [brand/README.md](../brand/README.md) | 索引访问 | Logo 矢量源、4:5 海报与 1280×640 社交预览卡的规格与制作口径，以及应用构建副本的同步边界。 |
 
 ## 使用指南
 

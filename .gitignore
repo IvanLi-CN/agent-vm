@@ -50,3 +50,4 @@ docs-site/playwright-report/
 
 # Poster model outputs stay local; published posters are committed.
 brand/posters/raw/
+brand/social/raw/
