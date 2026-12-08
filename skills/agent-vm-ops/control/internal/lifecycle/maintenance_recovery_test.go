@@ -12,6 +12,48 @@ import (
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/state"
 )
 
+func TestMaintenanceTerminalizesDeadWorkerPendingOperation(t *testing.T) {
+	f := newScopedFixture(t)
+	guest := &quiescentScopedGuest{scopedGuest: f.guest}
+	f.service = New(f.store, f.service.Config, Options{Guest: guest, Clock: func() time.Time { return f.now }})
+	f.service.MarkReady()
+	ctx := context.Background()
+	session := "active-peer"
+	generation := int64(2)
+	operationID := "dead-worker-port-remove"
+	request := protocol.Request{"protocol": protocol.Version, "action": "port-remove", "session_id": session, "generation": generation, "operation_id": operationID, "name": "ssh", "port_protocol": "tcp"}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(f.now)}
+	if err := f.store.RecordOperation(ctx, operationID, "port-remove", &session, &generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": worker}); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		_ = f.service.RunMaintenance(ctx, maintenanceReconcileLane)
+		f.now = f.now.Add(65 * time.Second)
+	}
+	operation, err := f.store.GetOperation(ctx, operationID)
+	if err != nil || operation == nil || operation.Response["outcome"] != "error" {
+		t.Fatalf("operation = %#v, error = %v", operation, err)
+	}
+	control, ok := operation.Response["error"].(map[string]any)
+	if !ok || control["code"] != "operation_outcome_unknown" {
+		t.Fatalf("error = %#v", operation.Response["error"])
+	}
+	if operation.Response["_request"] == nil || operation.Response["worker"] == nil {
+		t.Fatal("original request or worker evidence was lost")
+	}
+	pending, err := f.store.PendingOperations(ctx)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %#v, error = %v", pending, err)
+	}
+	if err := f.service.maintenanceAdmission(ctx); err != nil {
+		t.Fatalf("admission = %v", err)
+	}
+}
+
 func TestMaintenanceUnverifiedJournalDoesNotStarveExpiry(t *testing.T) {
 	f := newScopedFixture(t)
 	ctx := context.Background()

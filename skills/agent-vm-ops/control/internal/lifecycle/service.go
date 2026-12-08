@@ -396,6 +396,18 @@ func (s *Service) mutationContext(ctx context.Context) (context.Context, func(),
 	return fencedContext, stop, lost.Load
 }
 
+func (s *Service) mutationBudget(action string) time.Duration {
+	seconds := s.Config.WorkerTimeoutSeconds * 3
+	switch action {
+	case "drain-enter", "drain-exit", "admin-gc", "admin-reconcile", "admin-reconcile-history":
+		seconds = s.Config.DrainTimeoutSeconds
+	}
+	if seconds <= 0 {
+		seconds = 300
+	}
+	return time.Duration(seconds)*time.Second + 30*time.Second
+}
+
 func controllerLeaseLostError(cause error, request ...protocol.Request) error {
 	detail := map[string]any{"outcome_verified": false, "phase": "controller-lease", "journal_state": "pending", "state": "unknown", "lease_expires_at": nil, "native_status": "unknown", "worker": map[string]any{"state": "unknown", "evidence": "retained_in_operation_journal"}, "worker_evidence": "retained_in_operation_journal", "recovery_blocker": "lease_lost_during_mutation", "next_action": "inspect the original operation status; do not replay with a new operation ID"}
 	if len(request) > 0 {
@@ -1726,6 +1738,17 @@ func (s *Service) Dispatch(ctx context.Context, request protocol.Request) (map[s
 			ctx = native.WithWorkerRecorder(ctx, operationID, s)
 		}
 	}
+	if write {
+		// The journal claim is the point of no return: a client disconnect must
+		// not cancel native work or the terminal journal write after it, which
+		// would leave the row pending and close admission. Keep the request
+		// values, drop only the client cancellation, and bound the detached work
+		// so a leaked dispatch still terminates. Lock acquisition and the claim
+		// itself stay on the caller context so its deadline still bounds them.
+		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.mutationBudget(action))
+		defer cancel()
+		ctx = detached
+	}
 	dispatchCtx := ctx
 	stopMutationWatch := func() {}
 	mutationLost := func() bool { return false }
@@ -1985,6 +2008,18 @@ func (s *Service) StartupReconcile(ctx context.Context) error {
 			return s.sqliteError(err)
 		}
 		if err := s.reconcileOrphanedAcquireOperations(ctx, pending); err != nil {
+			if protocol.AsError(err).Code != "startup_reconcile_required" {
+				return err
+			}
+			if reconcileErr == nil {
+				reconcileErr = err
+			}
+		}
+		pending, err = s.Store.PendingOperations(ctx)
+		if err != nil {
+			return s.sqliteError(err)
+		}
+		if err := s.terminalizeDeadWorkerOperations(ctx, pending); err != nil {
 			if protocol.AsError(err).Code != "startup_reconcile_required" {
 				return err
 			}
@@ -2324,6 +2359,71 @@ func (s *Service) reconcileSupersededSession(ctx context.Context, session string
 		response["outcome"] = "error"
 		response["error"] = protocol.NewError("operation_outcome_unknown", "the original outcome is unknown; a later operation superseded its lease", map[string]any{"outcome_verified": false, "lease_state_verified": true, "superseded_by_operation_id": item.witness})
 		if err := s.recordOperation(ctx, item.operation.OperationID, item.operation.Action, item.operation.SessionID, item.operation.Generation, response); err != nil {
+			return s.sqliteError(err)
+		}
+	}
+	return nil
+}
+
+// terminalizeDeadWorkerOperations closes a pending journal row whose native
+// worker is proven dead and whose host is quiescent. The original outcome is
+// unknown, so the row is recorded as operation_outcome_unknown and the native
+// state is left untouched. This is the availability backstop: an uncertain row
+// must not close admission forever, because that would make the host unusable
+// for new VMs even when the stuck row belongs to a single session.
+func (s *Service) terminalizeDeadWorkerOperations(ctx context.Context, pending []state.Operation) error {
+	if !recoveryFenced(ctx) || native.WorkerOperationID(ctx) != "" {
+		return nil
+	}
+	probe, ok := s.Guest.(recoveryQuiescence)
+	if !ok {
+		return nil
+	}
+	quiescenceChecked := false
+	for _, operation := range pending {
+		if s.operationActive(operation.OperationID) {
+			continue
+		}
+		current, err := s.Store.GetOperation(ctx, operation.OperationID)
+		if err != nil {
+			return s.sqliteError(err)
+		}
+		if current == nil || stringValue(current.Response["outcome"]) != "pending" {
+			continue
+		}
+		worker, ok := current.Response["worker"].(map[string]any)
+		if !ok || workerOwnershipUnresolved(worker) {
+			continue
+		}
+		stateValue := stringValue(worker["state"])
+		if stateValue != "finished" && stateValue != "exited" {
+			continue
+		}
+		pid, pidOK := protocol.Integer(worker["pid"])
+		group, groupOK := protocol.Integer(worker["process_group"])
+		start := stringValue(worker["start_time"])
+		if !pidOK || !groupOK || pid <= 0 || group <= 0 || start == "" || workerExitTime(worker) == "" {
+			continue
+		}
+		alive, aliveErr := native.WorkerAlive(native.WorkerIdentity{PID: int(pid), ProcessGroup: int(group), StartTime: start})
+		if aliveErr != nil || alive {
+			continue
+		}
+		if !quiescenceChecked {
+			if err := probe.VerifyRecoveryQuiescence(ctx); err != nil {
+				return protocol.NewError("startup_reconcile_required", "dead-worker journal quiescence could not be verified", map[string]any{"outcome_verified": false, "cause": err.Error()})
+			}
+			quiescenceChecked = true
+		}
+		response := cloneMap(current.Response)
+		response["outcome"] = "error"
+		response["error"] = protocol.NewError("operation_outcome_unknown", "the native worker exited without recording its outcome; the host proves no worker process or native operation remains", map[string]any{
+			"outcome_verified": false,
+			"basis":            "dead-worker-quiescence",
+			"operation_id":     current.OperationID,
+			"worker":           cloneMap(worker),
+		})
+		if err := s.recordOperation(ctx, current.OperationID, current.Action, current.SessionID, current.Generation, response); err != nil {
 			return s.sqliteError(err)
 		}
 	}
