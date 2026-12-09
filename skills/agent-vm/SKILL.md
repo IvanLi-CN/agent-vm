@@ -19,7 +19,7 @@ The first lease defaults to 30 minutes. `acquire --lease DURATION` can request 5
 
 Before selecting resources, read the [resource selection guide](references/resource-guide.md) and its [machine-readable profiles](references/resource-profiles.yaml). The profiles are advisory starting points; actual admission and native limits remain owned by the control service.
 
-Use `bun "<skill-dir>/scripts/agent_vm.ts" ssh` for normal root SSH and `bun "<skill-dir>/scripts/agent_vm.ts" exec -- <argv>` for commands. For shell syntax call a shell explicitly, for example `bun "<skill-dir>/scripts/agent_vm.ts" exec -- sh -lc 'cd /workspace && make test'`. Guest root, ordinary files, background processes and the project's own Docker/Compose workflow are available. This does not authorize CT/PVE maintenance, Incus socket use or management of other sessions.
+Use `bun "<skill-dir>/scripts/agent_vm.ts" ssh` for normal root SSH and `bun "<skill-dir>/scripts/agent_vm.ts" exec -- <argv>` for commands. For shell syntax call a shell explicitly, for example `bun "<skill-dir>/scripts/agent_vm.ts" exec -- sh -lc 'cd /workspace && make test'`. Guest root, ordinary files, background processes and the project's own Docker/Compose workflow are available. This does not authorize CT/virtualization platform maintenance, Incus socket use or management of other sessions.
 
 ## Guest environment readiness
 

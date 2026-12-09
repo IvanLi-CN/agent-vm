@@ -62,7 +62,7 @@ Incus pool metrics 与 guest filesystem metrics 描述的是不同层次。 Imag
 
 ## 当前 memory line
 
-当前部署的 CT-visible memory capacity 是 `32768 MiB`（`32 GiB`），配置的 logical memory budget 同样是 `32768 MiB`，`memory_overcommit_ratio` 为 `2x`，因此唯一权威的 logical limit 是 `65536 MiB`（`64 GiB`）。公共模板将这些 series 分别标记为 `CT capacity` 和 `logical limit`，并从 authoritative metric 读取值；不能把该部署策略写死在可复用资源中。看板不得从 PVE UI working-set value、值为 `-1` 的 project quota 或 pressure sample 推导这些值。
+当前部署的 CT-visible memory capacity 是 `32768 MiB`（`32 GiB`），配置的 logical memory budget 同样是 `32768 MiB`，`memory_overcommit_ratio` 为 `2x`，因此唯一权威的 logical limit 是 `65536 MiB`（`64 GiB`）。公共模板将这些 series 分别标记为 `CT capacity` 和 `logical limit`，并从 authoritative metric 读取值；不能把该部署策略写死在可复用资源中。看板不得从宿主虚拟化平台 UI working-set value、值为 `-1` 的 project quota 或 pressure sample 推导这些值。
 
 容量视图必须把实际 CPU、memory wall 与 policy target 分开，并把 physical pool available bytes 与 guest rootfs allocation 分开。 “下一个 managed container 能有多大”必须由 CPU、memory 和 disk 的 native `allocated`、`reserved`、`remaining`、`limit` metrics，以及 controller readiness 和 reclaim state 共同回答。 Pool free bytes 只是 physical headroom，不是完整的 admission result。
 

@@ -34,4 +34,4 @@
 
 管理台由 Go 服务作为 OIDC relying party 建立浏览器会话，通过同源 `/api/v1` 提供结构化管理接口。会话在活动时顺延空闲截止，并在绝对上限处强制重登；从「未登录」进入公开主页，从已失效会话进入重新登录状态。Caddy 只负责 TLS、固定路径转发和静态资源，不执行 Forward Auth、身份头注入或资源授权；具体 issuer、管理员 `(issuer, subject)` allowlist、Origin、TLS 和资源限制属于部署输入。
 
-管理台不提供宿主机/PVE 管理、任意 Incus 实例接管、Web terminal、镜像自动构建或自动部署控制。出现部署或状态后端故障时，转到[部署运维指南](../../deploy/docs/maintenance.md)和[故障排查](troubleshooting.md)，不要在浏览器中直接修改服务或数据库。
+管理台不提供宿主机/虚拟化平台管理、任意 Incus 实例接管、Web terminal、镜像自动构建或自动部署控制。出现部署或状态后端故障时，转到[部署运维指南](../../deploy/docs/maintenance.md)和[故障排查](troubleshooting.md)，不要在浏览器中直接修改服务或数据库。

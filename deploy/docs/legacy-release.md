@@ -2,7 +2,7 @@
 
 从同一个 checkout 的 Agent Toolkit revision 安装匹配的客户端、Go 控制服务、兼容桥、槽位外部署控制器和 systemd 资源。将 revision 与文件校验和记录在受保护的运维记录中，不创建已安装源码分支。下方没有槽位后缀的单服务路径是 format-2 兼容基线；目标蓝绿布局和事务边界见[Deployd 合同](../../docs/specs/agent-vm/contracts/deployment-controller.md)以及[蓝绿资源](../../docs/deployment/blue-green.md)。
 
-如果必须重建或恢复控制环境，应保留 state 和 container data，并在替换文件前遵循[拓扑与恢复运行手册](../../docs/specs/agent-vm/OPERATIONS.md)。本部署参考不识别 CT109 下方的宿主机，也不提供宿主机重建流程。
+如果必须重建或恢复控制环境，应保留 state 和 container data，并在替换文件前遵循[拓扑与恢复运行手册](../../docs/specs/agent-vm/OPERATIONS.md)。本部署参考不识别控制环境 LXC 下方的宿主机，也不提供宿主机重建流程。
 
 | 面 | 部署输入 |
 | --- | --- |
@@ -55,4 +55,4 @@ Dashboard 及其 provisioning source 由部署方拥有。指标语义使用[公
 
 ## 运行时维护边界
 
-Go service 在配置的 control environment 内执行 health check、reconciliation、lease expiry、bounded retry、cache age-GC 和 observation sampling。 SSH 只是 request compatibility entry；当 SSH 或 HTTP request adapters 不可用时，direct internal scheduler calls 仍会继续。这些操作不得要求访问 PVE host，也不得使用 `pct exec` 代替 native control path。将 CT root filesystem 与 Incus data pool 一次性分离，包括移动用于 transient image unpacking 的 `/var/lib/incus/images`，属于 operator-owned infrastructure migration，另见[CT root/data split 方案](../../docs/solutions/agent-vm/ct-root-data-split.md)。
+Go service 在配置的 control environment 内执行 health check、reconciliation、lease expiry、bounded retry、cache age-GC 和 observation sampling。 SSH 只是 request compatibility entry；当 SSH 或 HTTP request adapters 不可用时，direct internal scheduler calls 仍会继续。这些操作不得要求访问宿主虚拟化平台，也不得使用宿主侧容器执行代替 native control path。将 CT root filesystem 与 Incus data pool 一次性分离，包括移动用于 transient image unpacking 的 `/var/lib/incus/images`，属于 operator-owned infrastructure migration，另见[CT root/data split 方案](../../docs/solutions/agent-vm/ct-root-data-split.md)。

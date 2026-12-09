@@ -29,7 +29,7 @@
 
 ## 只读检查
 
-先从受保护配置确认控制 SSH alias，经该 alias 进入控制环境。以下 Incus、`/proc` 和 systemd 命令在控制环境内执行；不得据此访问 PVE 或未经授权的外部宿主。将项目、profile 和实例变量设为已核实的实际对象，不从镜像名或历史实例名猜测。
+先从受保护配置确认控制 SSH alias，经该 alias 进入控制环境。以下 Incus、`/proc` 和 systemd 命令在控制环境内执行；不得据此访问宿主虚拟化平台或未经授权的外部宿主。将项目、profile 和实例变量设为已核实的实际对象，不从镜像名或历史实例名猜测。
 
 ```sh
 systemd-detect-virt

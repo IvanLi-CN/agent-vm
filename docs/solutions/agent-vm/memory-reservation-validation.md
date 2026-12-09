@@ -11,7 +11,7 @@ Prometheus 的最终采集入口是槽位外 `agent-vm-deployd` 的只读 `/metr
 | A3 | Controller 和 CLI 测试覆盖无 session 的 `admin-metrics`、拒绝 session/operation 字段的只读行为、resource split 字段、CT-local memory observation、task/audit/failure summary 和 structured error。 | 离线协议已覆盖。 |
 | A4 | `docs/specs/agent-vm/`、后继 memory ADR、运维引用和 Skills 统一使用 32/64 GiB authority，并把 pressure 与 admission 分开；文档测试覆盖结构与链接，行为测试覆盖数值策略。 | 公共合同已同步。 |
 | A5 | 公共观测合同规定 deployd 读取 `admin-metrics`、通过 `/metrics` 输出稳定 Prometheus families、保留 freshness/up failure 语义、提供固定 32/64 GiB line、动态 reservation/remaining/actual/pressure series，并区分 disk domain。 | 运维方的 deployd、Prometheus scrape 配置和 Grafana provisioning 在本仓库之外部署和检查；受保护的运维证据记录部署 revision 与 reload 结果。公共源文件只记录合同，不复制部署细节。 |
-| A6 | 必要的 live checks 是 `agent-vm doctor`、`agent-vm admin status`、`agent-vm admin metrics`，以及保留 Auto refresh 的 Grafana reload observation。 | CT-local live checks 和运维方 Grafana reload 通过配置的控制入口完成；受保护的运维证据记录命令输出和观测结果，不隐含 PVE 或猜测的主机。 |
+| A6 | 必要的 live checks 是 `agent-vm doctor`、`agent-vm admin status`、`agent-vm admin metrics`，以及保留 Auto refresh 的 Grafana reload observation。 | CT-local live checks 和运维方 Grafana reload 通过配置的控制入口完成；受保护的运维证据记录命令输出和观测结果，不隐含虚拟化平台或猜测的主机。 |
 | A7 | Implementation candidate `f58453a` 通过 `bun install --frozen-lockfile`、`bun run typecheck`、`bun run check`、`bun run test:repo`、`bun run test:skills`、Agent VM documentation tests、Python compilation 和 `git diff --check`。 | 验证绑定到 implementation candidate `f58453a`；后续文档变更不包含 runtime change，当前 HEAD 的 CI 仍属于独立 release gate。 |
 
 Logical limit 是 reservation ceiling，不承诺 64 GiB guest RAM 可以在没有 CT memory pressure 或 OOM 的情况下同时运行。

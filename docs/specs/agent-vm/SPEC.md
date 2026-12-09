@@ -10,7 +10,7 @@
 
 设计不包含公共代理服务、任意 HTTP 网关、客户端轮询、隐式保活、共享宿主工作区、导出归档，也不保证租约到期后资源仍然有效。目标控制环境在每个蓝绿槽位运行一个受保护的 Go 常驻服务，并在槽位外运行 Deployd（`agent-vm-deployd`）；它们的内部 UDS API 都是实现边界，不是公共客户端入口。槽位服务拥有业务生命周期状态和原生操作；Deployd 只负责部署事务、槽位观测以及控制器和流量协调。普通蓝绿事务不写业务状态或 rqlite，只有首次部署的固定 `migrate` 事务可以一次性将旧版 SQLite 状态导入 rqlite。内置管理控制台和 Agent 直连接口由活动服务通过项目 Caddy 入口提供，二者都不得暴露任意内部控制路由。当前检出已实现协议 4、UDS、双槽位 Go 服务、槽位外 Deployd 和 SSH request adapter；具体 OIDC、Caddy、浏览器 API、Agent 直连接口、地址、证书和 rqlite 运行拓扑仍由部署配置提供，不能从仓库实现推断为已部署。
 
-部署拓扑分为四层：本机 Codex 客户端访问已配置的 Agent VM 控制入口；控制环境运行在已观测的 CT109 LXC 内；控制环境通过 Incus 管理按会话分配的系统容器；CT109 下方的物理或虚拟承载来源不属于已验证的公共边界。控制入口只是访问路径，不能证明底层宿主机身份，也不代表拥有其重建权限。具体地址和实时资源清单保存在受保护的部署记录中。
+部署拓扑分为四层：本机 Codex 客户端访问已配置的 Agent VM 控制入口；控制环境运行在一个已观测的 LXC 中；控制环境通过 Incus 管理按会话分配的系统容器；该 LXC 下方的物理或虚拟承载来源不属于已验证的公共边界。控制入口只是访问路径，不能证明底层宿主机身份，也不代表拥有其重建权限。具体地址和实时资源清单保存在受保护的部署记录中。
 
 ## 会话与传输
 
@@ -62,7 +62,7 @@ Go 控制服务继续作为 Incus 操作、持久生命周期状态、租约代�
 
 ## 管理控制台与 API
 
-管理台负责已有 Agent 会话 VM、受管镜像、容量、操作历史、审计和固定系统维护动作。它不提供手工创建 VM、通用 Incus 管理、宿主或 PVE 管理、Shell 或 Web 终端入口。五个页面分别为概览、VM、镜像、操作与审计、系统；首次认证后进入概览。
+管理台负责已有 Agent 会话 VM、受管镜像、容量、操作历史、审计和固定系统维护动作。它不提供手工创建 VM、通用 Incus 管理、宿主或虚拟化平台管理、Shell 或 Web 终端入口。五个页面分别为概览、VM、镜像、操作与审计、系统；首次认证后进入概览。
 
 目标浏览器 API 为同源 `/api/v1`，独立于协议 4。登录只允许 OIDC 授权码加 PKCE 流程，且 `code_challenge_method=S256`，并要求精确的签发方和主体身份、安全浏览器会话、准确的 Origin 校验以及绑定会话的 CSRF 防护。Agent 直连接口为 `/agent/v1/control`，使用不透明的 Bearer Token，绝不接受浏览器 Cookie。必需的 OIDC、Token、来源或资源限制配置不完整时，监听器必须保持禁用。[管理合同](contracts/management-api.md)、[Token API 合同](contracts/token-api.md)、[Agent API 合同](contracts/agent-api.md)和[OpenAPI 文档](contracts/management-api.yaml)定义报文结构与部署输入。当前检出包含统一 Web 服务、认证门面、公开状态入口、管理控制台组件、受控视觉证据和认证端到端测试；真实部署与隔离验收仍由发布门禁决定。
 
@@ -74,7 +74,7 @@ Go 控制服务继续作为 Incus 操作、持久生命周期状态、租约代�
 
 首次管理状态迁移必须由槽位外 Deployd 自动执行，并且采用增量、事务方式，保留任务、代次、租约、端口、预留和协议 4 日志。排空完成且经验证的一次性导入使 rqlite 成为共享权威前，SQLite 继续作为唯一写入者；禁止双写、共享 SQLite 文件并发访问和数据库降级。关键读取使用线性一致性，跨行变更使用单个 rqlite 事务。[管理合同](contracts/management-api.md)、[状态迁移 ADR](../../adr/0044-agent-vm-state-migration-to-rqlite.md)和[发布合同](contracts/release.md)定义状态能力标记、旧默认值初始化、Deployd 的 `migrate` API、发布器一键激活和整包回滚规则。当前检出已经实现该迁移控制面；真实部署是否执行，仍须以 Agent VM 验收证据证明。
 
-远程控制脚本和单元发布必须使用配置的 SSH 控制入口、运维者专用身份或权限范围受限且由 root 拥有的部署封装、私有暂存区和原子激活。不得新增 sshd、HTTP 网关、PVE 路径或来宾权限。远程发布必须先激活并验证，再更新本地客户端；仅更新本地客户端时不要求排空。
+远程控制脚本和单元发布必须使用配置的 SSH 控制入口、运维者专用身份或权限范围受限且由 root 拥有的部署封装、私有暂存区和原子激活。不得新增 sshd、HTTP 网关、虚拟化平台路径或来宾权限。远程发布必须先激活并验证，再更新本地客户端；仅更新本地客户端时不要求排空。
 
 远程发布必须在激活前进入准入排空，阻止新获取和重启准入，保持到期处理、状态核对与缓存清理定时器可用，并允许在途请求完成，不强制终止。必须等待待完成操作和任务转换收敛，验证健康、核对结果和定时器状态；只有活动发布事务对应的发布专用会话验证成功后，才能退出排空，浏览器维护请求不得重新开放准入。首个支持管理功能的发布必须能够接管旧协议 4 控制器留下的无主排空状态，但其他发布或浏览器请求不得替换活动发布的拥有者。尚未越过原生影响屏障的排队管理工作可以重试，且排空期间必须由持久围栏阻止其启动。激活前失败应保留当前发布不变。激活后健康失败允许向上一个已验证发布执行一次有界回滚；回滚失败时保持准入排空，不得改写状态、代次或结果不确定的操作。至少保留当前与上一个已验证发布，以及对应清单和校验和。
 
@@ -96,7 +96,7 @@ SQLite 和 rqlite 状态读取不得仅因新增未知表、视图、索引或�
 
 ### REQ-AGENT-VM-010 - 分层来源
 
-公共合同必须区分 Codex 客户端、配置的控制入口、CT109 LXC、Incus 系统容器和未知的底层承载来源。不得把配置地址、CT 标识或 Incus 身份解释为下一层的事实，私有部署地址和资源清单必须保留在仓库之外。
+公共合同必须区分 Codex 客户端、配置的控制入口、控制环境 LXC、Incus 系统容器和未知的底层承载来源。不得把配置地址、CT 标识或 Incus 身份解释为下一层的事实，私有部署地址和资源清单必须保留在仓库之外。
 
 ### REQ-AGENT-VM-011 - 重建与恢复隔离
 
@@ -112,7 +112,7 @@ SQLite 和 rqlite 状态读取不得仅因新增未知表、视图、索引或�
 
 ### REQ-AGENT-VM-014 - 控制面更新权限
 
-控制面发布、更新和回滚必须继续由运维者负责。公共 `agent-vm` CLI 必须保持为生命周期和请求客户端，不得获得 Incus/PVE 管理权限、提供公共自更新命令或成为第二个业务控制面。槽位外 Go 服务 `agent-vm-deployd` 可以通过受保护的本机 UDS 协调部署事务，但不得拥有业务生命周期状态，也不得替代 Go `serve` 成为 Incus 操作权威。普通蓝绿事务不得写入 rqlite；首次部署的固定 `migrate` 事务可以一次性读取旧版 SQLite、写入 rqlite 并验证导入，此后不得再次触碰业务状态后端。Go `serve` 进程必须保持唯一业务控制权威；旧版 Bun 控制进程不再属于可发布或可回滚的运行时。
+控制面发布、更新和回滚必须继续由运维者负责。公共 `agent-vm` CLI 必须保持为生命周期和请求客户端，不得获得 Incus/虚拟化平台管理权限、提供公共自更新命令或成为第二个业务控制面。槽位外 Go 服务 `agent-vm-deployd` 可以通过受保护的本机 UDS 协调部署事务，但不得拥有业务生命周期状态，也不得替代 Go `serve` 成为 Incus 操作权威。普通蓝绿事务不得写入 rqlite；首次部署的固定 `migrate` 事务可以一次性读取旧版 SQLite、写入 rqlite 并验证导入，此后不得再次触碰业务状态后端。Go `serve` 进程必须保持唯一业务控制权威；旧版 Bun 控制进程不再属于可发布或可回滚的运行时。
 
 ### REQ-AGENT-VM-015 - 方法级兼容性
 
@@ -124,7 +124,7 @@ SQLite 和 rqlite 状态读取不得仅因新增未知表、视图、索引或�
 
 ### REQ-AGENT-VM-017 - 发布范围与权限边界
 
-控制面发布包必须包含本地客户端、远程控制脚本、Deployd 和槽位 systemd 资源、发布元数据及准确的产物校验和，同时排除部署配置、凭据、连接材料、业务与部署状态数据库、锁、Incus 容器数据和来宾镜像。发布必须使用受保护的本机 Deployd socket，或显式配置的旧版控制入口，并配合运维者专用身份或权限范围最小、由 root 拥有的部署封装；不得增加 PVE、宿主、来宾或额外公共 SSH、HTTP、网关访问权。无人值守控制面更新默认必须关闭。
+控制面发布包必须包含本地客户端、远程控制脚本、Deployd 和槽位 systemd 资源、发布元数据及准确的产物校验和，同时排除部署配置、凭据、连接材料、业务与部署状态数据库、锁、Incus 容器数据和来宾镜像。发布必须使用受保护的本机 Deployd socket，或显式配置的旧版控制入口，并配合运维者专用身份或权限范围最小、由 root 拥有的部署封装；不得增加虚拟化平台、宿主、来宾或额外公共 SSH、HTTP、网关访问权。无人值守控制面更新默认必须关闭。
 
 ### REQ-AGENT-VM-018 - CPU 启动压力边界
 
@@ -200,7 +200,7 @@ Demo 场景检查面板必须遵循[Web Demo 检查面板交互合同](contracts
 
 普通蓝绿 stage-only `needs_recovery` 事务可由 `recover --action retry-stage` 在原 transaction ID 上前向恢复；只接受持久化的 `stage_effect_started`、原 backup-gated recovery point、原 bundle 和与原 previous release 绑定的 fresh consistent observation。active slot 必须仍被 selected、进程可观测但无 controller/traffic、无独立 drain owner，且所有 active in-flight/native/pending 计数已知为零；target 必须停止，或是同 bundle 的 process-ready fenced candidate。恢复复用同一 recovery point 和 transaction，不 restore snapshot、不创建新 transaction、不修改业务状态；候选按当前所有 state capabilities 验证后停在 controller_handoff，由运维者显式 activate 同一 ID。任何 identity、coverage、freshness、quiescence 或结果证据不确定都保持 needs_recovery 并 fence 两槽。
 
-部署控制器必须作为稳定的 Go 服务运行在蓝绿槽位外，在任一槽位处于暂存、活动、退役或回滚阶段时保持可用。它必须向运维 CLI 提供受保护的本机 Unix socket，并向 Prometheus 提供仅内部管理网络可访问的只读 `GET /metrics` 接口。该接口不得成为公共 TCP/HTTP 路由或业务 API；Deployd 不得获取 Incus/PVE 管理权限或拥有业务状态。普通蓝绿事务不得写入 rqlite 或访问业务状态数据库；首次部署的固定 `migrate` 事务是一次性例外，必须受固定源路径、目标 URL、systemd 单元和阶段状态机约束。独立 SQLite 数据库必须保存部署事务标识、阶段事件、失败证据和最新观测快照，不得保存会话、租约、代次、操作日志或业务资源状态。它必须分别观测选定槽位、进程健康、就绪、控制器主权、流量角色、在途请求及原生工作进程静止状态，并提供来源及新鲜度。`/metrics` 必须返回最近一次完成的观测快照，不得在采集请求中触发部署变更、槽位采样或原生影响。Prometheus 采集任务名必须为 `agent-vm-deployd`，槽位级指标必须携带 `slot="blue"|"green"`，不得因双槽位同时存活而产生重复序列。切换期间两个槽位可以同时存活，但必须恰好一个持有调度器、状态核对、按时间垃圾回收及调度器驱动原生变更所需的控制器主权。槽位取得已认证角色前不得运行启动核对或这些后台变更循环；失去角色时必须立即围栏。观测缺失或矛盾时，必须拒绝继续并使事务保持可恢复，不得认定成功。
+部署控制器必须作为稳定的 Go 服务运行在蓝绿槽位外，在任一槽位处于暂存、活动、退役或回滚阶段时保持可用。它必须向运维 CLI 提供受保护的本机 Unix socket，并向 Prometheus 提供仅内部管理网络可访问的只读 `GET /metrics` 接口。该接口不得成为公共 TCP/HTTP 路由或业务 API；Deployd 不得获取 Incus/虚拟化平台管理权限或拥有业务状态。普通蓝绿事务不得写入 rqlite 或访问业务状态数据库；首次部署的固定 `migrate` 事务是一次性例外，必须受固定源路径、目标 URL、systemd 单元和阶段状态机约束。独立 SQLite 数据库必须保存部署事务标识、阶段事件、失败证据和最新观测快照，不得保存会话、租约、代次、操作日志或业务资源状态。它必须分别观测选定槽位、进程健康、就绪、控制器主权、流量角色、在途请求及原生工作进程静止状态，并提供来源及新鲜度。`/metrics` 必须返回最近一次完成的观测快照，不得在采集请求中触发部署变更、槽位采样或原生影响。Prometheus 采集任务名必须为 `agent-vm-deployd`，槽位级指标必须携带 `slot="blue"|"green"`，不得因双槽位同时存活而产生重复序列。切换期间两个槽位可以同时存活，但必须恰好一个持有调度器、状态核对、按时间垃圾回收及调度器驱动原生变更所需的控制器主权。槽位取得已认证角色前不得运行启动核对或这些后台变更循环；失去角色时必须立即围栏。观测缺失或矛盾时，必须拒绝继续并使事务保持可恢复，不得认定成功。
 普通蓝绿事务的 `stage` 在效果开始后失败并进入 `needs_recovery` 时，只有原事务、原已验证 recovery point、原 bundle 及其阶段身份均可验证，active selected/state authority 保持一致、active traffic 已关闭、两槽均无 controller role，且所有在途请求/native worker/pending operation 计数已知为零时，Deployd 才可通过 `recover --action retry-stage` 对原 target slot 重新 stage 并 verify。该恢复不得创建新 transaction、申请或替换 recovery point、恢复 snapshot 或修改业务数据库；候选验证完成后必须保留原 transaction ID 并停在 `controller_handoff`，后续只允许普通 activate 继续交接。证据缺失、状态能力不兼容、另一个 release drain owner 仍存在或效果不确定时必须继续 fencing 并拒绝恢复。
 在 stage 重试的效果结果丢失时，Deployd 必须沿用原事务并先检查 target slot：target 已停止时才可重新 stage；target 已运行时只能在相同 bundle 的 manifest/source identity、state authority、capabilities 和 process identity 均重新验证后继续，身份不同或无法读取时保持 fencing 并拒绝覆盖。
 
@@ -220,7 +220,7 @@ Demo 场景检查面板必须遵循[Web Demo 检查面板交互合同](contracts
 
 完整性标准必须覆盖在已经具备 Incus 运行条件的干净控制环境中完成首次部署，以及后续升级、回滚、恢复和验收。首次部署入口必须根据显式输入安装并校验 Agent VM、槽位外 Deployd、Caddy 和 rqlite，安装对应 systemd 资源，并验证组件就绪、唯一控制器主权和服务入口；依赖下载必须使用受控组件清单并验证校验和，不能把服务栈内的依赖安装或首次状态初始化留作未说明的人工前置。现有状态的迁移与全新安装必须分别给出适用条件，普通蓝绿升级不得迁移、替换或重建业务数据库。
 
-Incus 运行环境、域名及 OIDC 注册必须作为明确前置条件；部署入口不得接管 PVE、改变 CT 特权模式或挂载布局。外部 Prometheus/Grafana 必须提供接入示例和验证方法，服务栈安装器不得接管其生命周期。Prometheus 必须拉取 Deployd 的单一指标出口，Grafana 必须仅查询 Prometheus；跨主机指标监听必须展示 mTLS 与网络访问控制的配置方法。
+Incus 运行环境、域名及 OIDC 注册必须作为明确前置条件；部署入口不得接管虚拟化平台、改变 CT 特权模式或挂载布局。外部 Prometheus/Grafana 必须提供接入示例和验证方法，服务栈安装器不得接管其生命周期。Prometheus 必须拉取 Deployd 的单一指标出口，Grafana 必须仅查询 Prometheus；跨主机指标监听必须展示 mTLS 与网络访问控制的配置方法。
 
 示例必须提供一套相互匹配的控制服务、蓝绿槽位、Deployd、Web/OIDC、Caddy、rqlite 和观测输入，并明确变量替换、执行位置、必需权限、输入产物、成功标准及失败后的查询入口。仓库必须只提交可复用模板和占位符；真实部署配置、地址、凭据、私钥、数据库、实时清单和消费者渲染产物必须保留在受保护的部署位置。文档必须区分已有入口、需要部署方提供的输入和待实现能力，不能用示例命令代替缺失实现或声称未运行的验收通过。
 
