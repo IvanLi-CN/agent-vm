@@ -1966,7 +1966,7 @@ func (s *Service) StartupReconcile(ctx context.Context) error {
 	}
 	ctx = context.WithValue(ctx, startupRecoveryFenceContextKey{}, true)
 	_, reconcileErr := s.reconcile(ctx, true, "startup")
-	if reconcileErr != nil && protocol.AsError(reconcileErr).Code != "cleanup_incomplete" {
+	if reconcileErr != nil && protocol.AsError(reconcileErr).Code != "cleanup_incomplete" && protocol.AsError(reconcileErr).Code != "operation_unverified" {
 		return reconcileErr
 	}
 	pending, err := s.Store.PendingOperations(ctx)
@@ -2031,6 +2031,9 @@ func (s *Service) StartupReconcile(ctx context.Context) error {
 		if err != nil {
 			return s.sqliteError(err)
 		}
+	}
+	if reconcileErr != nil && protocol.AsError(reconcileErr).Code == "operation_unverified" && len(pending) == 0 {
+		reconcileErr = nil
 	}
 	if reconcileErr != nil {
 		return reconcileErr

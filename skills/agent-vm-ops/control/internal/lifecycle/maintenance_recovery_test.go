@@ -228,6 +228,49 @@ func TestMaintenanceKeepsDeterministicMaintenanceRowsPending(t *testing.T) {
 	}
 }
 
+func TestStartupReconcileTerminalizesDeadWorkerBeforeEarlyReturn(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "startup-dead-worker.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	lease := nowString(now.Add(time.Hour))
+	task := state.Task{TaskID: "cached-peer", SessionID: "cached-peer", Generation: 1, State: stateCached, InstanceName: "instance-cached-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+	if err := store.InsertTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	operationID := "cached-release-uncertain"
+	request := protocol.Request{"protocol": protocol.Version, "action": "release", "session_id": task.SessionID, "generation": task.Generation, "operation_id": operationID}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOperation(ctx, operationID, "release", &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}}); err != nil {
+		t.Fatal(err)
+	}
+	guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{}, tasks: map[string]state.Task{task.InstanceName: task}}}
+	cfg := config.Defaults()
+	cfg.StateDB = store.Path()
+	cfg.Network = ""
+	cfg.NetworkACL = ""
+	service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
+	service.MarkReady()
+	startupErr := service.StartupReconcile(ctx)
+	if startupErr != nil && protocol.AsError(startupErr).Code == "operation_unverified" {
+		t.Fatalf("startup returned the cached-release placeholder instead of terminalizing: %v", startupErr)
+	}
+	operation, err := store.GetOperation(ctx, operationID)
+	if err != nil || operation == nil || operation.Response["outcome"] != "error" {
+		t.Fatalf("operation = %#v, error = %v", operation, err)
+	}
+	control, ok := operation.Response["error"].(map[string]any)
+	if !ok || control["code"] != "operation_outcome_unknown" {
+		t.Fatalf("error = %#v", operation.Response["error"])
+	}
+}
+
 func TestMaintenanceUnverifiedJournalDoesNotStarveExpiry(t *testing.T) {
 	f := newScopedFixture(t)
 	ctx := context.Background()
