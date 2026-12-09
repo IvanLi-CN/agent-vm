@@ -407,9 +407,29 @@ paths:
           schema:
             type: string
             enum: [held, unheld]
+        - name: include
+          in: query
+          description: Add bounded runtime usage summaries to this page. Usage is display-only and cannot be sorted.
+          schema:
+            type: string
+            enum: [usage]
+        - name: sort
+          in: query
+          description: Durable VM sort key. Missing resource values and unparseable lease values rank last.
+          schema:
+            type: string
+            enum: [task_id, session_id, state, updated_at, lease_expires_at, cpu, memory, disk]
+            default: task_id
+        - name: order
+          in: query
+          description: VM sort direction.
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
         - $ref: "#/components/parameters/Query"
         - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/VMCursor"
       responses:
         "200":
           description: Cursor-paginated managed VM inventory.
@@ -1131,6 +1151,13 @@ components:
       schema:
         type: string
         minLength: 1
+    VMCursor:
+      name: cursor
+      in: query
+      description: Opaque cursor returned by the preceding VM page. It binds the sort key, order, null rank, sort value and task id; an invalid or mismatched cursor returns 400.
+      schema:
+        type: string
+        minLength: 1
     TaskID:
       name: task_id
       in: path
@@ -1666,6 +1693,10 @@ components:
           oneOf:
             - $ref: "#/components/schemas/SafeError"
             - type: "null"
+        usage:
+          oneOf:
+            - $ref: "#/components/schemas/VMUsage"
+            - type: "null"
         updated_at:
           type: string
           format: date-time
@@ -1743,6 +1774,35 @@ components:
             $ref: "#/components/schemas/ManagedVM"
         page:
           $ref: "#/components/schemas/PageInfo"
+        usage_partial:
+          type: boolean
+          description: True when any active row's usage summary is incomplete, failed, stale, or missing. Only present when include=usage.
+        usage_unavailable:
+          type: boolean
+          description: True when no observer is available, or the page has active rows and none produced an observed summary. Only present when include=usage.
+    VMUsage:
+      type: object
+      additionalProperties: false
+      required: [state, observed_at, stale_after_seconds, safe_code, cpu_usage_percent, memory_used_bytes, disk_used_bytes]
+      properties:
+        state:
+          type: string
+          enum: [available, missing, failed, unverified, unavailable]
+        observed_at:
+          type: [string, "null"]
+          format: date-time
+        stale_after_seconds:
+          type: integer
+          minimum: 1
+        safe_code:
+          type: [string, "null"]
+          description: Stable safe code for an unavailable or unverified usage summary; absent for an available summary.
+        cpu_usage_percent:
+          $ref: "#/components/schemas/ObservedNumber"
+        memory_used_bytes:
+          $ref: "#/components/schemas/ObservedBytes"
+        disk_used_bytes:
+          $ref: "#/components/schemas/ObservedBytes"
     ImageReferenceCounts:
       type: object
       additionalProperties: false

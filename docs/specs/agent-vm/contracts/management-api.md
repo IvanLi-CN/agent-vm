@@ -44,6 +44,8 @@ VM 清单只有在 task 为 `active` 且租约时间有效时才能显示 `lease
 
 管理台使用独立 additive `hold=held|unheld` 查询参数筛选保留。`lease_state` 的 `effective`、`expired`、`absent`、`unknown` 排除保留中的 VM；`lease_state=pinned` 仍是协议 4 和旧客户端的兼容选择器，返回保留中的 VM，不因界面拆分而删除。
 
+`GET /api/v1/vms` 的 `include=usage` 在每行附加有界 `usage` 摘要，并在页级返回 `usage_partial` 或 `usage_unavailable`；观测失败或不可用时保持 null 和对应状态，不补零。`stale` 由前端按 `observed_at` 与 `stale_after_seconds` 派生，服务端不返回 `stale` 状态；stale 行仍计为已观测，并使页面 `usage_partial=true`。`sort` 支持 `task_id`、`session_id`、`state`、`updated_at`、`lease_expires_at`、`cpu`、`memory`、`disk`，`order` 为 `asc` 或 `desc`；usage 只用于展示，不能排序。cursor 不透明并绑定 sort、order、null rank、排序值和 task ID，无效或不匹配的 cursor 返回 400；缺失资源键和无法解析的租约值排最后。
+
 `GET /api/v1/vms/{task_id}/observation` 返回详情专用的点观测：CPU 使用率、内存使用/峰值、根磁盘使用、网络累计收发、进程数、原生状态和 guest 可用性。缺失值保持 null 与 `unverified`，不得转换为零；服务端不提供历史或趋势，浏览器在详情性能标签打开时按 10 秒轮询并在 30 秒后标记过期。CPU 使用率由服务端两次原生采样计算，首次采样为 `unverified`。
 
 唯一管理员使用浏览器会话和 [Token API](token-api.md)。API 没有普通用户或跨主体资源边界：管理员可以检查和管理配置 capability 允许的所有目标。Token 创建必须使用 UUID operation ID 和绑定准确管理员 `(issuer, subject)` 的规范重试身份。请求 `agent:operate` scope 时必须同时显式提供 `agent:read` scope；这是共同要求，不是隐式继承，使同一 Token 能在响应丢失后查询状态和 reconciliation。成功的持久 operation 状态必须暴露 `token_id`、安全元数据和一次性披露状态；成功的 `token_create` 结果不得缺少这些字段，并发或重复请求也不得再次返回明文。创建响应丢失时，管理员查询原 operation，确认并按 ID 撤销 Token，再使用新的 operation ID 创建替代 Token。`agent:observe_admin` 是显式机器 scope，不是用户角色。下方 capability 矩阵是规范性合同：管理员角色不自动包含所有操作 capability，每个 endpoint 都必须拒绝缺少对应 capability 的请求。
@@ -120,7 +122,7 @@ API 使用稳定的机器错误码、阶段和少量安全结构化字段白名�
 本合同旁边的 JSON 文件是合成 fixture，不包含部署事实，供后端和前端合同测试共享：
 
 - `overview.json` 覆盖来源新鲜度分离和未经验证的压力观测。
-- `vms-page.json` 覆盖固定镜像、generation、有效 lease 和有界 port 数据。
+- `vms-page.json` 覆盖固定镜像、generation、有效 lease、有界 port 数据以及有界 usage summary 和页级标记。
 - `images-page.json` 覆盖已验证候选镜像和保留的旧版兼容默认值。
 - `image-import-request.json` 覆盖准确大小的本地上传声明。
 - `image-import-split-request.json` 覆盖分离的 metadata 和 rootfs payload 声明。

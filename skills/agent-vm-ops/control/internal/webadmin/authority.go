@@ -64,6 +64,19 @@ type Authority struct {
 	publicStatusOK bool
 	publicMetrics  map[string]any
 	publicErr      error
+	usageObserver  vmObservationSource
+	usageMu        sync.Mutex
+	usageCache     map[string]usageCacheEntry
+	usageSem       chan struct{}
+}
+
+type vmObservationSource interface {
+	ObserveVM(context.Context, string) (map[string]any, error)
+}
+
+type usageCacheEntry struct {
+	value   map[string]any
+	expires time.Time
 }
 
 func NewAuthority(options AuthorityOptions) (*Authority, error) {
@@ -79,7 +92,7 @@ func NewAuthority(options AuthorityOptions) (*Authority, error) {
 	if options.Clock == nil {
 		options.Clock = time.Now
 	}
-	return &Authority{
+	authority := &Authority{
 		Config:         options.Config,
 		Management:     options.Management,
 		Lifecycle:      options.Lifecycle,
@@ -87,7 +100,13 @@ func NewAuthority(options AuthorityOptions) (*Authority, error) {
 		Snapshots:      options.Snapshots,
 		ProductVersion: options.ProductVersion,
 		Clock:          options.Clock,
-	}, nil
+		usageCache:     make(map[string]usageCacheEntry),
+		usageSem:       make(chan struct{}, 8),
+	}
+	if options.Lifecycle != nil {
+		authority.usageObserver = options.Lifecycle
+	}
+	return authority, nil
 }
 
 func (authority *Authority) Handler() http.Handler {
@@ -517,18 +536,24 @@ func (authority *Authority) listVMs(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	query := request.URL.Query()
-	limit, cursor, err := pageRequest(query)
+	limit, sortKey, order, cursor, includeUsage, err := vmPageRequest(query)
 	if err != nil {
 		writeProblem(writer, invalidRequest(err.Error()))
 		return
 	}
 	tasks, more, err := authority.Store.ListTasksPage(request.Context(), state.TaskPageFilter{
 		States: query["state"], SessionID: query.Get("session_id"), ImageFingerprint: query.Get("image_fingerprint"), Query: query.Get("q"),
-		LeaseState: query.Get("lease_state"), Hold: query.Get("hold"), LeaseNow: authority.Clock().UTC().Format(time.RFC3339Nano), AfterTaskID: cursor, Limit: limit,
+		LeaseState: query.Get("lease_state"), Hold: query.Get("hold"), LeaseNow: authority.Clock().UTC().Format(time.RFC3339Nano),
+		Sort: sortKey, Order: order, AfterSortValue: cursor.Value, AfterNullRank: cursor.NullRank, AfterTaskID: cursor.TaskID, Limit: limit,
 	})
 	if err != nil {
 		writeProblem(writer, problemFromError(err, "internal", ""))
 		return
+	}
+	var usageSummaries map[string]map[string]any
+	usagePartial, usageUnavailable := false, false
+	if includeUsage {
+		usageSummaries, usagePartial, usageUnavailable = authority.vmUsageSummaries(request.Context(), tasks)
 	}
 	items := make([]any, 0, len(tasks))
 	for index := range tasks {
@@ -537,13 +562,25 @@ func (authority *Authority) listVMs(writer http.ResponseWriter, request *http.Re
 			writeProblem(writer, problemFromError(itemErr, "internal", ""))
 			return
 		}
+		if includeUsage {
+			item["usage"] = usageSummaries[tasks[index].TaskID]
+		}
 		items = append(items, item)
 	}
-	nextKey := ""
-	if len(tasks) > 0 {
-		nextKey = tasks[len(tasks)-1].TaskID
+	nextCursor := vmCursor{}
+	if more && len(tasks) > 0 {
+		nextCursor, err = vmCursorForTask(&tasks[len(tasks)-1], sortKey, order)
+		if err != nil {
+			writeProblem(writer, problemFromError(err, "internal", ""))
+			return
+		}
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"items": items, "page": pageValue(limit, more, nextKey)})
+	payload := map[string]any{"items": items, "page": vmPageValue(limit, more, nextCursor)}
+	if includeUsage {
+		payload["usage_partial"] = usagePartial
+		payload["usage_unavailable"] = usageUnavailable
+	}
+	writeJSON(writer, http.StatusOK, payload)
 }
 
 func (authority *Authority) getVM(writer http.ResponseWriter, request *http.Request, taskID string) {
@@ -674,6 +711,263 @@ func (authority *Authority) vmValue(ctx context.Context, task *state.Task) (map[
 		"pinned":        pinned,
 		"port_mappings": portValues, "last_error": lastError, "updated_at": task.UpdatedAt, "allowed_actions": allowed,
 	}, nil
+}
+
+// vmUsageSummaries returns a bounded, per-page usage summary. It never turns
+// an unobserved or failed native read into a zero value, and it never starts
+// more than eight observations at once across all management requests.
+func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.Task) (map[string]map[string]any, bool, bool) {
+	summaries := make(map[string]map[string]any, len(tasks))
+	observer := authority.usageObserver
+	if observer == nil && authority.Lifecycle != nil {
+		observer = authority.Lifecycle
+	}
+	if observer == nil {
+		for index := range tasks {
+			summaries[tasks[index].TaskID] = vmUsagePlaceholder("unavailable", "native_unavailable")
+		}
+		return summaries, false, true
+	}
+	pageCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	now := authority.Clock().UTC()
+	semaphore := authority.usageSemaphore()
+	var mu sync.Mutex
+	var wait sync.WaitGroup
+	partial := false
+	active := 0
+	observed := 0
+	for index := range tasks {
+		task := tasks[index]
+		if task.State != "active" {
+			mu.Lock()
+			summaries[task.TaskID] = vmUsagePlaceholder("unavailable", "not_active")
+			mu.Unlock()
+			continue
+		}
+		active++
+		wait.Add(1)
+		go func(task state.Task) {
+			defer wait.Done()
+			if cached, ok := authority.cachedVMUsage(task); ok {
+				mu.Lock()
+				summaries[task.TaskID] = cached
+				if !vmUsageComplete(cached, now) {
+					partial = true
+				}
+				if vmUsageObserved(cached) {
+					observed++
+				}
+				mu.Unlock()
+				return
+			}
+			select {
+			case semaphore <- struct{}{}:
+				if pageCtx.Err() != nil {
+					<-semaphore
+					code := "observation_deferred"
+					if ctx.Err() != nil {
+						code = "observation_canceled"
+					}
+					summary := vmUsagePlaceholder("unverified", code)
+					mu.Lock()
+					summaries[task.TaskID] = summary
+					partial = true
+					mu.Unlock()
+					return
+				}
+			case <-pageCtx.Done():
+				code := "observation_deferred"
+				if ctx.Err() != nil {
+					code = "observation_canceled"
+				}
+				summary := vmUsagePlaceholder("unverified", code)
+				mu.Lock()
+				summaries[task.TaskID] = summary
+				partial = true
+				mu.Unlock()
+				return
+			}
+			observationCtx, observationCancel := context.WithTimeout(pageCtx, 2*time.Second)
+			value, err := observer.ObserveVM(observationCtx, task.TaskID)
+			clientCanceled := ctx.Err() != nil
+			pageExpired := pageCtx.Err() != nil
+			observationCancel()
+			<-semaphore
+			summary := vmUsagePlaceholder("unverified", "observation_failed")
+			if err == nil {
+				summary = vmUsageFromObservation(value)
+			} else if clientCanceled {
+				summary = vmUsagePlaceholder("unverified", "observation_canceled")
+			} else if pageExpired {
+				summary = vmUsagePlaceholder("unverified", "observation_deferred")
+			} else if errors.Is(err, context.DeadlineExceeded) {
+				summary = vmUsagePlaceholder("unverified", "observation_timeout")
+			}
+			if !clientCanceled && !pageExpired {
+				authority.storeVMUsage(task, summary)
+			}
+			mu.Lock()
+			summaries[task.TaskID] = summary
+			if !vmUsageComplete(summary, now) {
+				partial = true
+			}
+			if vmUsageObserved(summary) {
+				observed++
+			}
+			mu.Unlock()
+		}(task)
+	}
+	wait.Wait()
+	return summaries, partial, active > 0 && observed == 0
+}
+
+func (authority *Authority) usageSemaphore() chan struct{} {
+	authority.usageMu.Lock()
+	defer authority.usageMu.Unlock()
+	if authority.usageSem == nil {
+		authority.usageSem = make(chan struct{}, 8)
+	}
+	return authority.usageSem
+}
+
+func (authority *Authority) cachedVMUsage(task state.Task) (map[string]any, bool) {
+	key := vmUsageCacheKey(task)
+	now := authority.Clock().UTC()
+	authority.usageMu.Lock()
+	defer authority.usageMu.Unlock()
+	entry, ok := authority.usageCache[key]
+	if !ok || !now.Before(entry.expires) {
+		if ok {
+			delete(authority.usageCache, key)
+		}
+		return nil, false
+	}
+	return entry.value, true
+}
+
+func (authority *Authority) storeVMUsage(task state.Task, value map[string]any) {
+	key := vmUsageCacheKey(task)
+	now := authority.Clock().UTC()
+	authority.usageMu.Lock()
+	defer authority.usageMu.Unlock()
+	if authority.usageCache == nil {
+		authority.usageCache = make(map[string]usageCacheEntry)
+	}
+	authority.usageCache[key] = usageCacheEntry{value: value, expires: now.Add(5 * time.Second)}
+	if len(authority.usageCache) > 1024 {
+		for candidate, entry := range authority.usageCache {
+			if !now.Before(entry.expires) {
+				delete(authority.usageCache, candidate)
+			}
+		}
+	}
+}
+
+func vmUsageCacheKey(task state.Task) string {
+	return task.TaskID + "\x00" + strconv.FormatInt(task.Generation, 10)
+}
+
+func vmUsageFromObservation(value map[string]any) map[string]any {
+	metrics, _ := value["metrics"].(map[string]any)
+	summary := map[string]any{
+		"state":               value["observation_state"],
+		"observed_at":         value["observed_at"],
+		"stale_after_seconds": value["stale_after_seconds"],
+		"safe_code":           value["safe_code"],
+	}
+	if summary["state"] == nil || summary["state"] == "" {
+		summary["state"] = "unverified"
+	}
+	if summary["stale_after_seconds"] == nil {
+		summary["stale_after_seconds"] = int64(30)
+	}
+	for _, key := range []string{"cpu_usage_percent", "memory_used_bytes", "disk_used_bytes"} {
+		if metrics != nil {
+			summary[key] = metrics[key]
+		}
+		if summary[key] == nil {
+			summary[key] = vmUsageMetricPlaceholder(key)
+		}
+	}
+	return summary
+}
+
+func vmUsageComplete(value map[string]any, now time.Time) bool {
+	if value == nil || value["state"] != "available" {
+		return false
+	}
+	observedAt, _ := value["observed_at"].(string)
+	if observedAt == "" {
+		return false
+	}
+	observed, err := time.Parse(time.RFC3339Nano, observedAt)
+	if err != nil {
+		return false
+	}
+	if now.Sub(observed) > vmUsageStaleAfter(value["stale_after_seconds"]) {
+		return false
+	}
+	for _, key := range []string{"cpu_usage_percent", "memory_used_bytes", "disk_used_bytes"} {
+		metric, ok := value[key].(map[string]any)
+		if !ok || metric["state"] != "available" {
+			return false
+		}
+		if key == "cpu_usage_percent" {
+			if metric["value"] == nil {
+				return false
+			}
+		} else if metric["value_bytes"] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func vmUsageStaleAfter(value any) time.Duration {
+	switch typed := value.(type) {
+	case int:
+		if typed > 0 {
+			return time.Duration(typed) * time.Second
+		}
+	case int64:
+		if typed > 0 {
+			return time.Duration(typed) * time.Second
+		}
+	case float64:
+		if typed > 0 {
+			return time.Duration(typed) * time.Second
+		}
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil && parsed > 0 {
+			return time.Duration(parsed) * time.Second
+		}
+	}
+	return 30 * time.Second
+}
+
+func vmUsageObserved(value map[string]any) bool {
+	state, _ := value["state"].(string)
+	return state == "available" || state == "stale"
+}
+
+func vmUsagePlaceholder(state, code string) map[string]any {
+	return map[string]any{
+		"state":               state,
+		"observed_at":         nil,
+		"stale_after_seconds": int64(30),
+		"safe_code":           code,
+		"cpu_usage_percent":   vmUsageMetricPlaceholder("cpu_usage_percent"),
+		"memory_used_bytes":   vmUsageMetricPlaceholder("memory_used_bytes"),
+		"disk_used_bytes":     vmUsageMetricPlaceholder("disk_used_bytes"),
+	}
+}
+
+func vmUsageMetricPlaceholder(key string) map[string]any {
+	if key == "cpu_usage_percent" {
+		return map[string]any{"state": "unverified", "value": nil, "observed_at": nil}
+	}
+	return map[string]any{"state": "unverified", "value_bytes": nil, "observed_at": nil}
 }
 
 func (authority *Authority) listImages(writer http.ResponseWriter, request *http.Request) {
@@ -2117,6 +2411,164 @@ func validateConfirmationToken(value string) error {
 
 type pageAfter func(key, cursor string) bool
 
+type vmCursor struct {
+	Sort     string `json:"sort"`
+	Order    string `json:"order"`
+	Value    string `json:"value,omitempty"`
+	NullRank int    `json:"null_rank,omitempty"`
+	TaskID   string `json:"task_id"`
+}
+
+func vmPageRequest(query url.Values) (int, string, string, vmCursor, bool, error) {
+	limit, err := vmPageLimit(query)
+	if err != nil {
+		return 0, "", "", vmCursor{}, false, err
+	}
+	includeUsage := false
+	switch query.Get("include") {
+	case "":
+	case "usage":
+		includeUsage = true
+	default:
+		return 0, "", "", vmCursor{}, false, errors.New("include is invalid")
+	}
+	cursor := vmCursor{}
+	if value := query.Get("cursor"); value != "" {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(value)
+		if decodeErr != nil {
+			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+		}
+		if unmarshalErr := json.Unmarshal(raw, &cursor); unmarshalErr != nil || cursor.TaskID == "" {
+			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+		}
+		if !validVMSort(cursor.Sort) || (cursor.Order != "asc" && cursor.Order != "desc") {
+			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+		}
+		if cursor.NullRank != 0 && cursor.NullRank != 1 {
+			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+		}
+		if cursor.NullRank == 1 {
+			switch cursor.Sort {
+			case "lease_expires_at", "cpu", "memory", "disk":
+			default:
+				return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+			}
+		} else {
+			if cursor.Value == "" {
+				return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+			}
+			switch cursor.Sort {
+			case "cpu", "memory", "disk":
+				if _, parseErr := strconv.ParseInt(cursor.Value, 10, 64); parseErr != nil {
+					return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+				}
+			case "updated_at":
+				if !validSortTime(cursor.Value) {
+					return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+				}
+			}
+		}
+	}
+	sortKey := query.Get("sort")
+	if sortKey == "" {
+		sortKey = cursor.Sort
+	}
+	if sortKey == "" {
+		sortKey = "task_id"
+	}
+	if !validVMSort(sortKey) {
+		return 0, "", "", vmCursor{}, false, errors.New("sort is invalid")
+	}
+	order := strings.ToLower(query.Get("order"))
+	if order == "" {
+		order = cursor.Order
+	}
+	if order == "" {
+		order = "asc"
+	}
+	if order != "asc" && order != "desc" {
+		return 0, "", "", vmCursor{}, false, errors.New("order is invalid")
+	}
+	if cursor.TaskID != "" && (cursor.Sort != sortKey || cursor.Order != order) {
+		return 0, "", "", vmCursor{}, false, errors.New("cursor does not match sort")
+	}
+	return limit, sortKey, order, cursor, includeUsage, nil
+}
+
+func vmPageLimit(query url.Values) (int, error) {
+	limit := 25
+	if value := query.Get("limit"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 || parsed > 100 {
+			return 0, errors.New("limit must be between 1 and 100")
+		}
+		limit = parsed
+	}
+	return limit, nil
+}
+
+func validVMSort(value string) bool {
+	switch value {
+	case "task_id", "session_id", "state", "updated_at", "lease_expires_at", "cpu", "memory", "disk":
+		return true
+	default:
+		return false
+	}
+}
+
+func validSortTime(value string) bool {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02 15:04:05Z07:00", "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
+		if _, err := time.Parse(layout, value); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func vmPageValue(limit int, more bool, cursor vmCursor) map[string]any {
+	var next any
+	if more && cursor.TaskID != "" {
+		raw, _ := json.Marshal(cursor)
+		next = base64.RawURLEncoding.EncodeToString(raw)
+	}
+	return map[string]any{"limit": limit, "next_cursor": next}
+}
+
+func vmCursorForTask(task *state.Task, sortKey, order string) (vmCursor, error) {
+	cursor := vmCursor{Sort: sortKey, Order: order, TaskID: task.TaskID}
+	switch sortKey {
+	case "task_id":
+		cursor.Value = task.TaskID
+	case "session_id":
+		cursor.Value = task.SessionID
+	case "state":
+		cursor.Value = task.State
+	case "updated_at":
+		cursor.Value = task.UpdatedAt
+	case "lease_expires_at":
+		if task.LeaseExpiresAt == nil || *task.LeaseExpiresAt == "" {
+			cursor.NullRank = 1
+		} else {
+			cursor.Value = *task.LeaseExpiresAt
+		}
+	case "cpu", "memory", "disk":
+		var resources map[string]json.Number
+		if err := json.Unmarshal([]byte(task.ResourcesJSON), &resources); err != nil {
+			return vmCursor{}, errors.New("invalid_state: VM resources are invalid")
+		}
+		key := map[string]string{"cpu": "cpu", "memory": "memory_mib", "disk": "disk_gib"}[sortKey]
+		raw, ok := resources[key]
+		if !ok || raw == "" {
+			cursor.NullRank = 1
+		} else {
+			cursor.Value = raw.String()
+		}
+	default:
+		return vmCursor{}, errors.New("invalid sort key")
+	}
+	return cursor, nil
+}
+
 func pageRequest(query url.Values) (int, string, error) {
 	limit := 25
 	if value := query.Get("limit"); value != "" {
@@ -2194,7 +2646,7 @@ func pageKeyParts(value string) (string, string) {
 }
 
 func validateVMQuery(query url.Values) error {
-	if err := rejectUnknownQueryKeys(query, map[string]bool{"q": true, "session_id": true, "image_fingerprint": true, "state": true, "lease_state": true, "hold": true, "limit": true, "cursor": true}); err != nil {
+	if err := rejectUnknownQueryKeys(query, map[string]bool{"q": true, "session_id": true, "image_fingerprint": true, "state": true, "lease_state": true, "hold": true, "limit": true, "cursor": true, "include": true, "sort": true, "order": true}); err != nil {
 		return err
 	}
 	if len(query.Get("q")) > 200 {
@@ -2216,6 +2668,15 @@ func validateVMQuery(query url.Values) error {
 	}
 	if value := query.Get("hold"); value != "" && !containsString([]string{"held", "unheld"}, value) {
 		return errors.New("hold is invalid")
+	}
+	if value := query.Get("include"); value != "" && value != "usage" {
+		return errors.New("include is invalid")
+	}
+	if value := query.Get("sort"); value != "" && !validVMSort(value) {
+		return errors.New("sort is invalid")
+	}
+	if value := strings.ToLower(query.Get("order")); value != "" && value != "asc" && value != "desc" {
+		return errors.New("order is invalid")
 	}
 	return nil
 }

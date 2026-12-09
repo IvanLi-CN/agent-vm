@@ -42,8 +42,9 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   return <textarea ref={ref} className="form-control form-textarea" {...props} />;
 });
 
-export function ProgressBar({ value, tone = "accent" }: { value: number; tone?: "accent" | "success" | "danger" }) {
-  return <div className="progress-track" aria-label={`${Math.round(value)}%`}><span className={`progress-fill progress-${tone}`} style={{ width: `${Math.max(0, Math.min(value, 100))}%` }} /></div>;
+export function ProgressBar({ value, tone = "accent", label }: { value: number; tone?: "accent" | "success" | "danger"; label?: string }) {
+  const percent = Math.max(0, Math.min(100, Math.round(value)));
+  return <div className="progress-track" role="progressbar" aria-label={label ?? `${percent}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span className={`progress-fill progress-${tone}`} style={{ width: `${percent}%` }} /></div>;
 }
 
 export function Divider() {

@@ -154,12 +154,16 @@ test("keeps the demo isolated while a scenario and simulated action change", asy
   await page.locator(".primary-nav").getByRole("button", { name: "VMs" }).click();
   await expect(page).toHaveURL(/\/vms\?demo=capacity/);
   await expect(page.getByTestId("vms-page")).toBeVisible();
+  await page.getByRole("row", { name: /task example 01/i }).click();
   await page.getByRole("tab", { name: "Actions" }).click();
   await page.getByRole("button", { name: "Release lease" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const actionDialog = page.getByRole("dialog", { name: /Confirm|确认/i });
+  await expect(actionDialog).toBeVisible();
   await page.getByRole("textbox", { name: "Reason" }).fill("Exercise the safe simulated mutation path");
   await page.getByRole("button", { name: "Confirm and submit" }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(actionDialog).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Close details" })).toHaveCount(0);
   await page.locator(".primary-nav").getByRole("button", { name: "Operations & Audit" }).click();
   await expect(page.getByTestId("operations-page")).toBeVisible();
   await page.getByRole("tab", { name: "Audit records" }).click();
@@ -211,6 +215,7 @@ test("covers route pages, denied reads, keyboard controls and clipboard failure"
   await expect(page.getByTestId("overview-page")).toBeVisible();
   await page.locator(".primary-nav").getByRole("button", { name: "VMs" }).click();
   await expect(page.getByTestId("vms-page")).toBeVisible();
+  await page.getByRole("row", { name: /task example 01/i }).click();
   await page.getByRole("tab", { name: "Actions" }).click();
   await page.getByRole("button", { name: "Release lease" }).click();
   await expect(page.getByText("The simulated identity is not allowed to perform this action.")).toBeVisible();

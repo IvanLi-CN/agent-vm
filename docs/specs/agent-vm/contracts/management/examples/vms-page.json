@@ -17,6 +17,27 @@
         "memory_bytes": "8589934592",
         "disk_bytes": "53687091200"
       },
+      "usage": {
+        "state": "available",
+        "observed_at": "2026-01-15T10:20:30Z",
+        "stale_after_seconds": 30,
+        "safe_code": null,
+        "cpu_usage_percent": {
+          "state": "available",
+          "value": 37.5,
+          "observed_at": "2026-01-15T10:20:30Z"
+        },
+        "memory_used_bytes": {
+          "state": "available",
+          "value_bytes": "3607772528",
+          "observed_at": "2026-01-15T10:20:30Z"
+        },
+        "disk_used_bytes": {
+          "state": "available",
+          "value_bytes": "18253611008",
+          "observed_at": "2026-01-15T10:20:30Z"
+        }
+      },
       "lease": {
         "state": "effective",
         "expires_at": "2026-01-15T11:20:00Z"
@@ -38,5 +59,7 @@
   "page": {
     "limit": 25,
     "next_cursor": null
-  }
+  },
+  "usage_partial": false,
+  "usage_unavailable": false
 }

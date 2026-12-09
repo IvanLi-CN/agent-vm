@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { expect, fn, userEvent, within } from "@storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "@storybook/test";
 import "../app/i18n";
 import { ImagesPage } from "../pages/ImagesPage";
 import { OperationsPage } from "../pages/OperationsPage";
@@ -21,7 +21,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Overview: Story = { render: () => <StoryFrame page="overview"><OverviewPage /></StoryFrame> };
-export const VMInspection: Story = { render: () => <StoryFrame page="vms"><VMsPage /></StoryFrame>, play: async ({ canvasElement }) => { const canvas = within(canvasElement); expect(await canvas.findByTestId("vms-page")).toBeInTheDocument(); await userEvent.click(await canvas.findByRole("option", { name: /task aurora 02/i })); expect(canvas.getByText("session_aurora_02")).toBeInTheDocument(); } };
+export const VMInspection: Story = { render: () => <StoryFrame page="vms"><VMsPage /></StoryFrame>, play: async ({ canvasElement }) => { const canvas = within(canvasElement); expect(await canvas.findByTestId("vms-page")).toBeInTheDocument(); await waitFor(() => { expect(canvas.queryByRole("row", { name: /task aurora 02/i }) ?? canvas.queryByRole("button", { name: /task aurora 02/i })).toBeInTheDocument(); }, { timeout: 5000 }); const target = canvas.queryByRole("row", { name: /task aurora 02/i }) ?? canvas.getByRole("button", { name: /task aurora 02/i }); await userEvent.click(target); expect(await canvas.findByRole("heading", { name: /task aurora 02/i }, { timeout: 5000 })).toBeInTheDocument(); } };
 export const ImageImport: Story = { render: () => <StoryFrame page="images"><ImagesPage /></StoryFrame> };
 export const OperationsAudit: Story = { render: () => <StoryFrame page="operations"><OperationsPage /></StoryFrame> };
 export const SystemMaintenance: Story = { render: () => <StoryFrame page="system"><SystemPage /></StoryFrame> };
