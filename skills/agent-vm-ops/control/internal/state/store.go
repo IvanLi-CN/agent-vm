@@ -989,8 +989,8 @@ func taskPageOrderBy(key, expression string, kind taskSortKind, order string) st
 	if key == "task_id" {
 		return "task_id " + direction
 	}
-	if kind == taskSortLease {
-		return "CASE WHEN lease_expires_at IS NULL THEN 1 ELSE 0 END ASC, " + expression + " " + direction + ", task_id " + direction
+	if kind == taskSortLease || kind == taskSortNumber {
+		return "CASE WHEN " + expression + " IS NULL THEN 1 ELSE 0 END ASC, " + expression + " " + direction + ", task_id " + direction
 	}
 	return expression + " " + direction + ", task_id " + direction
 }
@@ -1012,13 +1012,16 @@ func taskPageCursorCondition(expression string, kind taskSortKind, order, value 
 		}
 		return fmt.Sprintf("(%s %s julianday(?) OR (%s = julianday(?) AND task_id %s ?))", expression, comparison, expression, comparison), []any{value, value, taskID}, nil
 	case taskSortNumber:
+		if nullRank == 1 {
+			return fmt.Sprintf("(%s IS NULL AND task_id %s ?)", expression, comparison), []any{taskID}, nil
+		}
 		parsed, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {
 			return "", nil, fmt.Errorf("cursor sort value is invalid")
 		}
-		return fmt.Sprintf("(%s %s ? OR (%s = ? AND task_id %s ?))", expression, comparison, expression, comparison), []any{parsed, parsed, taskID}, nil
+		return fmt.Sprintf("(%s IS NULL OR (%s %s ? OR (%s = ? AND task_id %s ?)))", expression, expression, comparison, expression, comparison), []any{parsed, parsed, taskID}, nil
 	case taskSortLease:
-		nullRankExpression := "CASE WHEN lease_expires_at IS NULL THEN 1 ELSE 0 END"
+		nullRankExpression := "CASE WHEN " + expression + " IS NULL THEN 1 ELSE 0 END"
 		if nullRank == 1 {
 			return fmt.Sprintf("(%s = 1 AND task_id %s ?)", nullRankExpression, comparison), []any{taskID}, nil
 		}

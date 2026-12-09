@@ -11,6 +11,8 @@ export default defineConfig({
   resolve: { alias: { "@": `${webRoot}/src` } },
   test: {
     environment: "jsdom",
+    // Pages are lazy-loaded; parallel workers can race the first dynamic import.
+    // Keep file execution serial and reuse the vmThreads context.
     pool: "vmThreads",
     fileParallelism: false,
     testTimeout: 15_000,

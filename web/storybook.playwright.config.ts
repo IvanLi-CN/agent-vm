@@ -3,7 +3,9 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e-storybook",
   timeout: 30_000,
-  fullyParallel: true,
+  // The Storybook a11y addon runs axe itself; parallel pages can race its run.
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? "line" : "list",

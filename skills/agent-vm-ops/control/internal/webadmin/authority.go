@@ -568,7 +568,7 @@ func (authority *Authority) listVMs(writer http.ResponseWriter, request *http.Re
 		items = append(items, item)
 	}
 	nextCursor := vmCursor{}
-	if len(tasks) > 0 {
+	if more && len(tasks) > 0 {
 		nextCursor, err = vmCursorForTask(&tasks[len(tasks)-1], sortKey, order)
 		if err != nil {
 			writeProblem(writer, problemFromError(err, "internal", ""))
@@ -734,12 +734,17 @@ func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.
 	var mu sync.Mutex
 	var wait sync.WaitGroup
 	partial := false
+	active := 0
+	observed := 0
 	for index := range tasks {
 		task := tasks[index]
 		if task.State != "active" {
+			mu.Lock()
 			summaries[task.TaskID] = vmUsagePlaceholder("unavailable", "not_active")
+			mu.Unlock()
 			continue
 		}
+		active++
 		wait.Add(1)
 		go func(task state.Task) {
 			defer wait.Done()
@@ -749,14 +754,20 @@ func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.
 				if !vmUsageComplete(cached) {
 					partial = true
 				}
+				if vmUsageObserved(cached) {
+					observed++
+				}
 				mu.Unlock()
 				return
 			}
 			select {
 			case semaphore <- struct{}{}:
 			case <-pageCtx.Done():
-				summary := vmUsagePlaceholder("unverified", "observation_timeout")
-				authority.storeVMUsage(task, summary)
+				code := "observation_deferred"
+				if ctx.Err() != nil {
+					code = "observation_canceled"
+				}
+				summary := vmUsagePlaceholder("unverified", code)
 				mu.Lock()
 				summaries[task.TaskID] = summary
 				partial = true
@@ -765,25 +776,33 @@ func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.
 			}
 			observationCtx, observationCancel := context.WithTimeout(pageCtx, 2*time.Second)
 			value, err := observer.ObserveVM(observationCtx, task.TaskID)
+			canceled := pageCtx.Err() != nil
 			observationCancel()
 			<-semaphore
 			summary := vmUsagePlaceholder("unverified", "observation_failed")
 			if err == nil {
 				summary = vmUsageFromObservation(value)
+			} else if canceled {
+				summary = vmUsagePlaceholder("unverified", "observation_canceled")
 			} else if errors.Is(err, context.DeadlineExceeded) {
 				summary = vmUsagePlaceholder("unverified", "observation_timeout")
 			}
-			authority.storeVMUsage(task, summary)
+			if !canceled {
+				authority.storeVMUsage(task, summary)
+			}
 			mu.Lock()
 			summaries[task.TaskID] = summary
 			if !vmUsageComplete(summary) {
 				partial = true
 			}
+			if vmUsageObserved(summary) {
+				observed++
+			}
 			mu.Unlock()
 		}(task)
 	}
 	wait.Wait()
-	return summaries, partial, false
+	return summaries, partial, active > 0 && observed == 0
 }
 
 func (authority *Authority) usageSemaphore() chan struct{} {
@@ -868,6 +887,11 @@ func vmUsageComplete(value map[string]any) bool {
 		}
 	}
 	return true
+}
+
+func vmUsageObserved(value map[string]any) bool {
+	state, _ := value["state"].(string)
+	return state == "available" || state == "stale"
 }
 
 func vmUsagePlaceholder(state, code string) map[string]any {
@@ -2363,6 +2387,18 @@ func vmPageRequest(query url.Values) (int, string, string, vmCursor, bool, error
 		if !validVMSort(cursor.Sort) || (cursor.Order != "asc" && cursor.Order != "desc") {
 			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
 		}
+		if cursor.NullRank != 0 && cursor.NullRank != 1 {
+			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+		}
+		if cursor.NullRank == 1 {
+			switch cursor.Sort {
+			case "lease_expires_at", "cpu", "memory", "disk":
+			default:
+				return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+			}
+		} else if cursor.Value == "" {
+			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+		}
 	}
 	sortKey := query.Get("sort")
 	if sortKey == "" {
@@ -2434,16 +2470,23 @@ func vmCursorForTask(task *state.Task, sortKey, order string) (vmCursor, error) 
 	case "lease_expires_at":
 		if task.LeaseExpiresAt == nil {
 			cursor.NullRank = 1
+		} else if _, parseErr := time.Parse(time.RFC3339Nano, *task.LeaseExpiresAt); parseErr != nil {
+			cursor.NullRank = 1
 		} else {
 			cursor.Value = *task.LeaseExpiresAt
 		}
 	case "cpu", "memory", "disk":
-		var resources map[string]int64
+		var resources map[string]json.Number
 		if err := json.Unmarshal([]byte(task.ResourcesJSON), &resources); err != nil {
 			return vmCursor{}, errors.New("invalid_state: VM resources are invalid")
 		}
 		key := map[string]string{"cpu": "cpu", "memory": "memory_mib", "disk": "disk_gib"}[sortKey]
-		cursor.Value = strconv.FormatInt(resources[key], 10)
+		raw, ok := resources[key]
+		if !ok || raw == "" {
+			cursor.NullRank = 1
+		} else {
+			cursor.Value = raw.String()
+		}
 	default:
 		return vmCursor{}, errors.New("invalid sort key")
 	}

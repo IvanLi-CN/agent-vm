@@ -80,8 +80,8 @@ i18n.addResource("zh-CN", "translation", "vms.columnLeaseUpdated", "租约 / 更
 i18n.addResource("en", "translation", "vms.columnLeaseUpdated", "Lease / updated");
 i18n.addResource("zh-CN", "translation", "vms.tableLabel", "VM 列表");
 i18n.addResource("en", "translation", "vms.tableLabel", "VM table");
-i18n.addResource("zh-CN", "translation", "vms.usagePartial", "部分 VM 使用量未观测，表格中显示为 —。");
-i18n.addResource("en", "translation", "vms.usagePartial", "Some VM usage values are unobserved and shown as —.");
+i18n.addResource("zh-CN", "translation", "vms.usagePartial", "部分 VM 使用量已过期或不可用，表格中显示为 —。");
+i18n.addResource("en", "translation", "vms.usagePartial", "Some VM usage values are stale or unavailable and shown as —.");
 i18n.addResource("zh-CN", "translation", "vms.usageUnavailable", "使用量观测暂时不可用。");
 i18n.addResource("en", "translation", "vms.usageUnavailable", "Usage observation is temporarily unavailable.");
 i18n.addResource("zh-CN", "translation", "vms.usageUnknown", "使用量未观测。");
@@ -98,6 +98,10 @@ i18n.addResource("zh-CN", "translation", "vms.observation.observation_failed", "
 i18n.addResource("en", "translation", "vms.observation.observation_failed", "Usage observation failed.");
 i18n.addResource("zh-CN", "translation", "vms.observation.observation_timeout", "使用量观测超时。");
 i18n.addResource("en", "translation", "vms.observation.observation_timeout", "Usage observation timed out.");
+i18n.addResource("zh-CN", "translation", "vms.observation.observation_canceled", "使用量观测已取消。");
+i18n.addResource("en", "translation", "vms.observation.observation_canceled", "Usage observation was canceled.");
+i18n.addResource("zh-CN", "translation", "vms.observation.observation_deferred", "使用量观测排队超时，稍后重试。");
+i18n.addResource("en", "translation", "vms.observation.observation_deferred", "Usage observation was deferred; retry later.");
 i18n.addResource("zh-CN", "translation", "vms.observation.not_active", "工作环境未运行，无使用量。");
 i18n.addResource("en", "translation", "vms.observation.not_active", "The work environment is not running, so there is no usage.");
 i18n.addResource("zh-CN", "translation", "images.expectedMetadataSha", "预期 metadata SHA-256");

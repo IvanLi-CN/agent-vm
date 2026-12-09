@@ -17,6 +17,18 @@ type VMTab = "detail" | "metrics" | "actions";
 type ViewportMode = "wide" | "medium" | "mobile";
 
 const VM_SORT_KEYS: VMSortKey[] = ["updated_at", "session_id", "state", "cpu", "memory", "disk", "lease_expires_at"];
+const VM_STATE_FILTERS = ["all", "active", "cached", "failed", "preparing"] as const;
+const VM_LEASE_FILTERS = ["all", "effective", "expired", "absent", "unknown"] as const;
+const VM_HOLD_FILTERS = ["all", "held", "unheld"] as const;
+const MAX_QUERY_LENGTH = 200;
+
+function parseFilter(value: string | null, allowed: readonly string[]): string {
+  return value && allowed.includes(value) ? value : "all";
+}
+
+function parseQuery(value: string | null): string {
+  return (value ?? "").slice(0, MAX_QUERY_LENGTH);
+}
 
 function vmDisplayName(vm: ManagedVM): string {
   return vm.task_id.replaceAll("_", " ");
@@ -81,10 +93,10 @@ function initialVMQueryState() {
   const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
   const sort = parseVMSort(params.get("sort"));
   return {
-    q: params.get("q") ?? "",
-    state: params.get("state") ?? "all",
-    leaseState: params.get("lease_state") ?? "all",
-    hold: params.get("hold") ?? "all",
+    q: parseQuery(params.get("q")),
+    state: parseFilter(params.get("state"), VM_STATE_FILTERS),
+    leaseState: parseFilter(params.get("lease_state"), VM_LEASE_FILTERS),
+    hold: parseFilter(params.get("hold"), VM_HOLD_FILTERS),
     sort,
     order: parseVMOrder(params.get("order")) ?? defaultVMSortOrder(sort),
   };
@@ -124,10 +136,10 @@ export function VMsPage() {
   useEffect(() => {
     const params = new URLSearchParams(search);
     const nextSort = parseVMSort(params.get("sort"));
-    setQ(params.get("q") ?? "");
-    setState(params.get("state") ?? "all");
-    setLeaseState(params.get("lease_state") ?? "all");
-    setHold(params.get("hold") ?? "all");
+    setQ(parseQuery(params.get("q")));
+    setState(parseFilter(params.get("state"), VM_STATE_FILTERS));
+    setLeaseState(parseFilter(params.get("lease_state"), VM_LEASE_FILTERS));
+    setHold(parseFilter(params.get("hold"), VM_HOLD_FILTERS));
     setSort(nextSort);
     setOrder(parseVMOrder(params.get("order")) ?? defaultVMSortOrder(nextSort));
     setCursor(undefined);
@@ -214,7 +226,7 @@ export function VMsPage() {
     window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
-  const changeQuery = (value: string) => { setQ(value); resetPage(); writeListQuery({ q: value }); };
+  const changeQuery = (value: string) => { const next = value.slice(0, MAX_QUERY_LENGTH); setQ(next); resetPage(); writeListQuery({ q: next }); };
   const changeState = (value: string) => { setState(value); resetPage(); writeListQuery({ state: value }); };
   const changeLeaseState = (value: string) => { setLeaseState(value); resetPage(); writeListQuery({ lease_state: value }); };
   const changeHold = (value: string) => { setHold(value); resetPage(); writeListQuery({ hold: value }); };
@@ -229,13 +241,18 @@ export function VMsPage() {
   const openDetail = useCallback((nextTaskId: string) => {
     const url = new URL(window.location.href);
     url.pathname = `/vms/${encodeURIComponent(nextTaskId)}`;
-    window.history.pushState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.pushState({ vmDetail: true }, "", `${url.pathname}${url.search}${url.hash}`);
     window.dispatchEvent(new PopStateEvent("popstate"));
   }, []);
   const closeDetail = useCallback(() => {
+    const state = window.history.state as { vmDetail?: boolean } | null;
+    if (state?.vmDetail) {
+      window.history.back();
+      return;
+    }
     const url = new URL(window.location.href);
     url.pathname = "/vms";
-    window.history.pushState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
     window.dispatchEvent(new PopStateEvent("popstate"));
   }, []);
 
@@ -259,7 +276,7 @@ export function VMsPage() {
     <PageIntro title={t("vms.title")} description={t("vms.subtitle")} onRefresh={() => void vmQuery.refetch()} refreshing={vmQuery.isFetching} />
     <OperationRecoveryNotice recovery={operationRecovery} />
     <Panel className="filter-bar">
-      <label className="filter-search"><span className="sr-only">{t("vms.filterSearch")}</span><Input value={q} onChange={(event) => changeQuery(event.target.value)} placeholder={t("vms.filterSearch")} /></label>
+      <label className="filter-search"><span className="sr-only">{t("vms.filterSearch")}</span><Input value={q} maxLength={MAX_QUERY_LENGTH} onChange={(event) => changeQuery(event.target.value)} placeholder={t("vms.filterSearch")} /></label>
       <label className="filter-field"><span>{t("vms.filterState")}</span><Select value={state} onValueChange={changeState}><SelectTrigger aria-label={t("vms.filterState")}><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="all">{t("vms.allStates")}</SelectItem><SelectItem value="active">{t("status.active")}</SelectItem><SelectItem value="cached">{t("status.cached")}</SelectItem><SelectItem value="failed">{t("status.failed")}</SelectItem><SelectItem value="preparing">{t("status.preparing")}</SelectItem></SelectGroup></SelectContent></Select></label>
       <label className="filter-field"><span>{t("vms.filterLease")}</span><Select value={leaseState} onValueChange={changeLeaseState}><SelectTrigger aria-label={t("vms.filterLease")}><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="all">{t("vms.allLeases")}</SelectItem><SelectItem value="effective">{t("status.effective")}</SelectItem><SelectItem value="expired">{t("status.expired")}</SelectItem><SelectItem value="absent">{t("status.absent")}</SelectItem><SelectItem value="unknown">{t("status.unknown")}</SelectItem></SelectGroup></SelectContent></Select></label>
       <label className="filter-field"><span>{t("vms.filterHold")}</span><Select value={hold} onValueChange={changeHold}><SelectTrigger aria-label={t("vms.filterHold")}><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="all">{t("vms.allHolds")}</SelectItem><SelectItem value="held">{t("status.pinned")}</SelectItem><SelectItem value="unheld">{t("vms.notHeld")}</SelectItem></SelectGroup></SelectContent></Select></label>
@@ -311,7 +328,7 @@ function VMSortHeader({ label, sortKey, sort, order, onSort }: { label: string; 
 
 function VMTableRow({ vm, selected, locale, now, onSelect }: { vm: ManagedVM; selected: boolean; locale: Locale; now: number; onSelect: (taskId: string) => void }) {
   const open = () => onSelect(vm.task_id);
-  return <tr className={selected ? "is-selected" : ""} aria-selected={selected} tabIndex={0} onClick={open} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } }}>
+  return <tr className={selected ? "is-selected" : ""} aria-current={selected ? "true" : undefined} tabIndex={0} onClick={open} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } }}>
     <td><strong>{vmDisplayName(vm)}</strong><small className="mono">{vm.session_id}</small></td>
     <td><div className="badge-row"><StatusBadge state={vm.state} />{vm.pinned ? <StatusBadge state="pinned" /> : null}</div></td>
     <td><VMUsageCell kind="cpu" usage={vm.usage} allocation={vm.resources.cpu_vcpu} locale={locale} now={now} /></td>
@@ -347,7 +364,7 @@ function VMUsageCell({ kind, usage, allocation, locale, now }: { kind: "cpu" | "
 function VMMobileList({ vms, onSelect }: { vms: ManagedVM[]; onSelect: (taskId: string) => void }) {
   const { t } = useTranslation();
   if (!vms.length) return <EmptyState title={t("vms.noResults")} description={t("vms.detailEmpty")} />;
-  return <div className="resource-list" role="list" aria-label={t("vms.listTitle")}>{vms.map((vm) => <button type="button" className="resource-row" key={vm.task_id} onClick={() => onSelect(vm.task_id)}><div className="resource-main"><strong>{vmDisplayName(vm)}</strong><span className="mono">{vm.session_id}</span></div><div className="resource-summary"><div className="badge-row"><StatusBadge state={vm.state} />{vm.pinned ? <StatusBadge state="pinned" /> : null}</div><span>{vm.image.version_label ?? "—"}</span></div><div className="resource-meta"><span>{vm.resources.cpu_vcpu ?? "—"} vCPU</span></div></button>)}</div>;
+  return <div className="resource-list" role="list" aria-label={t("vms.listTitle")}>{vms.map((vm) => <div role="listitem" key={vm.task_id}><button type="button" className="resource-row" onClick={() => onSelect(vm.task_id)}><div className="resource-main"><strong>{vmDisplayName(vm)}</strong><span className="mono">{vm.session_id}</span></div><div className="resource-summary"><div className="badge-row"><StatusBadge state={vm.state} />{vm.pinned ? <StatusBadge state="pinned" /> : null}</div><span>{vm.image.version_label ?? "—"}</span></div><div className="resource-meta"><span>{vm.resources.cpu_vcpu ?? "—"} vCPU</span></div></button></div>)}</div>;
 }
 
 function VMDetailDrawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
@@ -356,13 +373,16 @@ function VMDetailDrawer({ onClose, children }: { onClose: () => void; children: 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const node = ref.current;
-    const focusable = node ? Array.from(node.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')) : [];
-    focusable[0]?.focus();
+    const focusable = () => node ? Array.from(node.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((element) => element.getAttribute("aria-hidden") !== "true" && !element.closest("[hidden]")) : [];
+    focusable()[0]?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
-      if (event.key !== "Tab" || focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
+      if (event.key !== "Tab") return;
+      const elements = focusable();
+      if (elements.length === 0) return;
+      const first = elements[0];
+      const last = elements[elements.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };

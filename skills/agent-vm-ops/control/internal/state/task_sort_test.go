@@ -110,3 +110,160 @@ func TestTaskSortExpressionWhitelist(t *testing.T) {
 		t.Fatal("empty cursor value was accepted")
 	}
 }
+
+func TestListTasksPageSortsMissingResourceValues(t *testing.T) {
+	store, err := OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	base := Task{Generation: 1, State: "active", ImageFingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ResourceReservationJSON: "{}", CreatedAt: "2026-12-09T00:00:00+00:00", UpdatedAt: "2026-12-09T01:00:00+00:00"}
+	for _, item := range []Task{
+		{TaskID: "a", SessionID: "session-a", InstanceName: "agent-vm-a", ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`},
+		{TaskID: "b", SessionID: "session-b", InstanceName: "agent-vm-b", ResourcesJSON: `{}`},
+		{TaskID: "c", SessionID: "session-c", InstanceName: "agent-vm-c", ResourcesJSON: `{"cpu":1,"memory_mib":8192,"disk_gib":10}`},
+		{TaskID: "d", SessionID: "session-d", InstanceName: "agent-vm-d", ResourcesJSON: `{}`},
+	} {
+		task := base
+		task.TaskID = item.TaskID
+		task.SessionID = item.SessionID
+		task.InstanceName = item.InstanceName
+		task.ResourcesJSON = item.ResourcesJSON
+		if err := store.InsertTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, more, err := store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "desc", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "c,a" || !more {
+		t.Fatalf("memory desc first page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "desc", AfterSortValue: "4096", AfterTaskID: "a", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "d,b" || more {
+		t.Fatalf("memory desc null page = %s more=%v", got, more)
+	}
+
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "asc", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "a,c" || !more {
+		t.Fatalf("memory asc first page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "asc", AfterSortValue: "8192", AfterTaskID: "c", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "b,d" || more {
+		t.Fatalf("memory asc null page = %s more=%v", got, more)
+	}
+}
+
+func TestListTasksPageSortsUnparseableLease(t *testing.T) {
+	store, err := OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	base := Task{Generation: 1, State: "active", ImageFingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`, ResourceReservationJSON: "{}", CreatedAt: "2026-12-09T00:00:00+00:00", UpdatedAt: "2026-12-09T01:00:00+00:00"}
+	for _, item := range []Task{
+		{TaskID: "a", SessionID: "session-a", InstanceName: "agent-vm-a", LeaseExpiresAt: new("2026-12-10T01:00:00+00:00")},
+		{TaskID: "b", SessionID: "session-b", InstanceName: "agent-vm-b", LeaseExpiresAt: new("not-a-time")},
+		{TaskID: "c", SessionID: "session-c", InstanceName: "agent-vm-c", LeaseExpiresAt: new("2026-12-11T01:00:00+00:00")},
+		{TaskID: "d", SessionID: "session-d", InstanceName: "agent-vm-d"},
+	} {
+		task := base
+		task.TaskID = item.TaskID
+		task.SessionID = item.SessionID
+		task.InstanceName = item.InstanceName
+		task.LeaseExpiresAt = item.LeaseExpiresAt
+		if err := store.InsertTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, more, err := store.ListTasksPage(ctx, TaskPageFilter{Sort: "lease_expires_at", Order: "asc", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "a,c" || !more {
+		t.Fatalf("lease asc first page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "lease_expires_at", Order: "asc", AfterSortValue: "2026-12-11T01:00:00+00:00", AfterTaskID: "c", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "b,d" || more {
+		t.Fatalf("lease asc null page = %s more=%v", got, more)
+	}
+
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "lease_expires_at", Order: "desc", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "c,a" || !more {
+		t.Fatalf("lease desc first page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "lease_expires_at", Order: "desc", AfterSortValue: "2026-12-10T01:00:00+00:00", AfterTaskID: "a", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "d,b" || more {
+		t.Fatalf("lease desc null page = %s more=%v", got, more)
+	}
+}
+
+func TestListTasksPageRejectsInvalidSort(t *testing.T) {
+	store, err := OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	for _, filter := range []TaskPageFilter{{Sort: "bogus", Limit: 1}, {Order: "bogus", Limit: 1}} {
+		if _, _, err := store.ListTasksPage(ctx, filter); err == nil {
+			t.Fatalf("invalid filter %#v was accepted", filter)
+		}
+	}
+}
+
+func TestListTasksPageUsesTaskIDTieBreakerAcrossPages(t *testing.T) {
+	store, err := OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	base := Task{Generation: 1, State: "active", ImageFingerprint: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ResourcesJSON: `{"cpu":2,"memory_mib":4096,"disk_gib":20}`, ResourceReservationJSON: "{}", CreatedAt: "2026-12-09T00:00:00+00:00", UpdatedAt: "2026-12-09T01:00:00+00:00"}
+	for _, taskID := range []string{"e", "f"} {
+		task := base
+		task.TaskID = taskID
+		task.SessionID = "session-" + taskID
+		task.InstanceName = "agent-vm-" + taskID
+		if err := store.InsertTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, more, err := store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "asc", Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "e" || !more {
+		t.Fatalf("tie-breaker first page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "asc", AfterSortValue: "4096", AfterTaskID: "e", Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "f" || more {
+		t.Fatalf("tie-breaker second page = %s more=%v", got, more)
+	}
+}

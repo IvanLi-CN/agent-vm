@@ -21,13 +21,19 @@ export const SortedByMemory: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const table = await canvas.findByRole("table", { name: /VM 列表|VM table/i });
-    await userEvent.click(within(table).getByRole("button", { name: /内存|Memory/i }));
-    await waitFor(() => expect(within(table).getAllByRole("row")[1]).toHaveTextContent(/task example 01/i));
+    const memoryHeader = within(table).getByRole("columnheader", { name: /内存|Memory/i });
+    await userEvent.click(within(memoryHeader).getByRole("button"));
+    await waitFor(() => {
+      const sortedTable = canvas.getByRole("table", { name: /VM 列表|VM table/i });
+      const rows = within(sortedTable).getAllByRole("row");
+      expect(rows[rows.length - 1]).toHaveTextContent(/task cedar 03/i);
+    });
+    expect(canvas.getByRole("columnheader", { name: /内存|Memory/i })).toHaveAttribute("aria-sort", "descending");
   },
 };
 
 export const MediumDrawer: Story = {
-  parameters: { viewport: { defaultViewport: "tablet" } },
+  parameters: { viewport: { defaultViewport: "medium", viewports: { medium: { name: "Medium", styles: { width: "1024px", height: "1000px" }, type: "desktop" } } } },
   render: () => <StoryFrame><VMsPage /></StoryFrame>,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

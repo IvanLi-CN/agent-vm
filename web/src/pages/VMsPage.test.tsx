@@ -30,13 +30,19 @@ describe("VM table", () => {
     renderPage();
     expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
     const table = await screen.findByRole("table", { name: /VM 列表|VM table/i });
-    await user.click(within(table).getByRole("button", { name: /内存|Memory/i }));
+    const memoryHeader = within(table).getByRole("columnheader", { name: /内存|Memory/i });
+    await user.click(within(memoryHeader).getByRole("button"));
+    expect(window.location.search).toContain("sort=memory");
+    expect(window.location.search).toContain("order=desc");
     await waitFor(() => {
-      const rows = within(table).getAllByRole("row");
-      expect(rows[1]).toHaveTextContent(/task example 01/i);
+      const sortedTable = screen.getByRole("table", { name: /VM 列表|VM table/i });
+      const rows = within(sortedTable).getAllByRole("row");
+      expect(rows[rows.length - 1]).toHaveTextContent(/task cedar 03/i);
     });
+    expect(screen.getByRole("columnheader", { name: /内存|Memory/i })).toHaveAttribute("aria-sort", "descending");
     expect(await screen.findByText(/37\.5%/)).toBeInTheDocument();
     expect((await screen.findAllByText("—")).length).toBeGreaterThan(0);
+    expect(await screen.findByRole("status")).toHaveTextContent(/部分 VM 使用量|Some VM usage/i);
   });
 
   it("opens the detail drawer at the medium viewport and closes it with Escape", async () => {
@@ -58,11 +64,70 @@ describe("VM table", () => {
     renderPage();
     expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: /已有会话 VM|Existing session VMs/i });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
     await user.click(await screen.findByRole("button", { name: /task aurora 02/i }));
     const back = await screen.findByRole("button", { name: /返回列表|Back to list/i });
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     await user.click(back);
     expect(await screen.findByRole("button", { name: /task aurora 02/i })).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("normalizes invalid URL filters and caps the query length", async () => {
+    window.history.replaceState({}, "", `/vms?hold=maybe&state=unknown&lease_state=bogus&q=${"x".repeat(250)}`);
+    renderPage();
+    expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /状态|State/i })).toHaveTextContent(/全部状态|All states/i);
+    expect(screen.getByRole("combobox", { name: /租约|Lease/i })).toHaveTextContent(/全部租约|All leases/i);
+    expect(screen.getByRole("combobox", { name: /保留|Hold/i })).toHaveTextContent(/全部保留|All holds/i);
+    expect((screen.getByRole("textbox", { name: /按 task ID|Search task ID/i }) as HTMLInputElement).value).toHaveLength(200);
+  });
+
+  it("keeps the medium drawer open while an action dialog handles Escape", async () => {
+    stubViewport("medium");
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderPage();
+    await user.click(await screen.findByRole("row", { name: /task aurora 02/i }));
+    const drawer = await screen.findByRole("dialog", { name: /VM 详情|VM details/i });
+    await user.click(within(drawer).getByRole("tab", { name: /动作|Actions/i }));
+    await user.click(await within(drawer).findByRole("button", { name: /重启|Restart/i }));
+    expect(await screen.findByRole("dialog", { name: /确认|Confirm/i })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /确认|Confirm/i })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: /VM 详情|VM details/i })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /VM 详情|VM details/i })).not.toBeInTheDocument());
+  });
+
+  it("opens the medium drawer from the keyboard", async () => {
+    stubViewport("medium");
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderPage();
+    const row = await screen.findByRole("row", { name: /task aurora 02/i });
+    row.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: /VM 详情|VM details/i })).toBeInTheDocument();
+  });
+
+  it("closes the medium drawer from the backdrop", async () => {
+    stubViewport("medium");
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderPage();
+    await user.click(await screen.findByRole("row", { name: /task aurora 02/i }));
+    expect(await screen.findByRole("dialog", { name: /VM 详情|VM details/i })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /关闭详情|Close details/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("opens the medium drawer from a deep link", async () => {
+    stubViewport("medium");
+    window.history.replaceState({}, "", "/vms/task_aurora_02");
+    renderPage();
+    const drawer = await screen.findByRole("dialog", { name: /VM 详情|VM details/i });
+    expect(await within(drawer).findByText("session_aurora_02")).toBeInTheDocument();
   });
 });

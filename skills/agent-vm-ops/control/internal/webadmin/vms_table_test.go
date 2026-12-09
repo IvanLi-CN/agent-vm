@@ -2,6 +2,7 @@ package webadmin
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,6 +56,25 @@ func seedVMTableTask(t *testing.T, store *state.Store, taskID, stateValue string
 		CreatedAt:               "2026-12-09T00:00:00+00:00",
 		UpdatedAt:               updatedAt,
 		LeaseExpiresAt:          lease,
+	}
+	if err := store.InsertTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedVMTableTaskWithResources(t *testing.T, store *state.Store, taskID, resources string) {
+	t.Helper()
+	task := state.Task{
+		TaskID:                  taskID,
+		SessionID:               "session-" + taskID,
+		Generation:              1,
+		State:                   "active",
+		InstanceName:            "agent-vm-" + taskID,
+		ImageFingerprint:        strings.Repeat("a", 64),
+		ResourcesJSON:           resources,
+		ResourceReservationJSON: "{}",
+		CreatedAt:               "2026-12-09T00:00:00+00:00",
+		UpdatedAt:               "2026-12-09T01:00:00+00:00",
 	}
 	if err := store.InsertTask(context.Background(), task); err != nil {
 		t.Fatal(err)
@@ -192,6 +212,97 @@ func TestListVMsRejectsInvalidSortCursor(t *testing.T) {
 	}
 }
 
+func TestListVMsRejectsCursorWithoutValue(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", nil)
+	raw, err := json.Marshal(vmCursor{Sort: "cpu", Order: "asc", TaskID: "task-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := base64.RawURLEncoding.EncodeToString(raw)
+	if status, _ := requestVMPage(t, authority, "/internal/v1/management/vms?sort=cpu&order=asc&cursor="+cursor); status != http.StatusBadRequest {
+		t.Fatalf("status = %d", status)
+	}
+}
+
+func TestListVMsSortsMissingResourceKeys(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	seedVMTableTaskWithResources(t, store, "task-a", `{"cpu":2,"memory_mib":4096,"disk_gib":20}`)
+	seedVMTableTaskWithResources(t, store, "task-b", `{}`)
+	seedVMTableTaskWithResources(t, store, "task-c", `{"cpu":1,"memory_mib":8192,"disk_gib":10}`)
+	seedVMTableTaskWithResources(t, store, "task-d", `{}`)
+
+	status, first := requestVMPage(t, authority, "/internal/v1/management/vms?sort=memory&order=desc&limit=3")
+	if status != http.StatusOK {
+		t.Fatalf("first status = %d", status)
+	}
+	if len(first.Items) != 3 || first.Items[0].TaskID != "task-c" || first.Items[1].TaskID != "task-a" || first.Items[2].TaskID != "task-d" {
+		t.Fatalf("unexpected first page: %#v", first.Items)
+	}
+	if first.Page.NextCursor == nil || *first.Page.NextCursor == "" {
+		t.Fatal("missing next cursor")
+	}
+	status, second := requestVMPage(t, authority, "/internal/v1/management/vms?sort=memory&order=desc&limit=3&cursor="+*first.Page.NextCursor)
+	if status != http.StatusOK {
+		t.Fatalf("second status = %d", status)
+	}
+	if len(second.Items) != 1 || second.Items[0].TaskID != "task-b" || second.Page.NextCursor != nil {
+		t.Fatalf("unexpected second page: %#v cursor=%v", second.Items, second.Page.NextCursor)
+	}
+
+	status, first = requestVMPage(t, authority, "/internal/v1/management/vms?sort=memory&order=desc&limit=2")
+	if status != http.StatusOK {
+		t.Fatalf("first status = %d", status)
+	}
+	status, second = requestVMPage(t, authority, "/internal/v1/management/vms?sort=memory&order=desc&limit=2&cursor="+*first.Page.NextCursor)
+	if status != http.StatusOK {
+		t.Fatalf("second status = %d", status)
+	}
+	if len(second.Items) != 2 || second.Items[0].TaskID != "task-d" || second.Items[1].TaskID != "task-b" {
+		t.Fatalf("unexpected null page: %#v", second.Items)
+	}
+}
+
+type cancelingVMUsageObserver struct {
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (observer *cancelingVMUsageObserver) ObserveVM(context.Context, string) (map[string]any, error) {
+	observer.calls++
+	observer.cancel()
+	return nil, context.Canceled
+}
+
+func TestListVMsDoesNotCacheCanceledUsage(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", nil)
+	tasks, _, err := store.ListTasksPage(context.Background(), state.TaskPageFilter{Limit: 25})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	firstObserver := &cancelingVMUsageObserver{cancel: cancel}
+	authority.usageObserver = firstObserver
+	summaries, partial, unavailable := authority.vmUsageSummaries(ctx, tasks)
+	if !partial || !unavailable {
+		t.Fatalf("partial=%v unavailable=%v", partial, unavailable)
+	}
+	if summaries["task-a"]["state"] != "unverified" || summaries["task-a"]["safe_code"] != "observation_canceled" {
+		t.Fatalf("canceled usage = %#v", summaries["task-a"])
+	}
+	if firstObserver.calls != 1 {
+		t.Fatalf("first observer calls = %d", firstObserver.calls)
+	}
+
+	secondObserver := &fakeVMUsageObserver{calls: map[string]int{}, values: map[string]map[string]any{"task-a": availableVMUsage("task-a", time.Now())}}
+	authority.usageObserver = secondObserver
+	summaries, _, _ = authority.vmUsageSummaries(context.Background(), tasks)
+	if secondObserver.callCount("task-a") != 1 || summaries["task-a"]["state"] != "available" {
+		t.Fatalf("canceled usage was cached: calls=%d usage=%#v", secondObserver.callCount("task-a"), summaries["task-a"])
+	}
+}
+
 func TestListVMsUsageUnavailableWithoutObserver(t *testing.T) {
 	authority, store, _ := testAuthority(t)
 	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", nil)
@@ -201,6 +312,19 @@ func TestListVMsUsageUnavailableWithoutObserver(t *testing.T) {
 	}
 	if payload.Items[0].Usage["state"] != "unavailable" || payload.Items[0].Usage["safe_code"] != "native_unavailable" {
 		t.Fatalf("unavailable usage = %#v", payload.Items[0].Usage)
+	}
+}
+
+func TestListVMsUsageAllFailIsUnavailable(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", nil)
+	authority.usageObserver = &fakeVMUsageObserver{calls: map[string]int{}, errs: map[string]error{"task-a": errors.New("native read failed")}}
+	status, payload := requestVMPage(t, authority, "/internal/v1/management/vms?include=usage")
+	if status != http.StatusOK || !payload.UsagePartial || !payload.UsageUnavailable {
+		t.Fatalf("status=%d partial=%v unavailable=%v", status, payload.UsagePartial, payload.UsageUnavailable)
+	}
+	if payload.Items[0].Usage["state"] != "unverified" || payload.Items[0].Usage["safe_code"] != "observation_failed" {
+		t.Fatalf("failed usage = %#v", payload.Items[0].Usage)
 	}
 }
 
@@ -301,7 +425,7 @@ func TestListVMsUsageObservationTimeoutIsHonest(t *testing.T) {
 	if elapsed := time.Since(started); elapsed < 1900*time.Millisecond || elapsed > 4*time.Second {
 		t.Fatalf("observation timeout took %s", elapsed)
 	}
-	if status != http.StatusOK || !payload.UsagePartial || payload.UsageUnavailable {
+	if status != http.StatusOK || !payload.UsagePartial || !payload.UsageUnavailable {
 		t.Fatalf("status=%d partial=%v unavailable=%v", status, payload.UsagePartial, payload.UsageUnavailable)
 	}
 	if payload.Items[0].Usage["state"] != "unverified" || payload.Items[0].Usage["safe_code"] != "observation_timeout" {

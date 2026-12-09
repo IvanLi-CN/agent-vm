@@ -239,7 +239,7 @@ export async function listVMs(filters: { q?: string; state?: string; leaseState?
   let usagePartial = false;
   const withUsage = filters.includeUsage ? items.map((vm) => {
     const usage = mockVMUsage(vm);
-    if (vm.state === "active" && usage.state !== "available") usagePartial = true;
+    if (vm.state === "active" && !mockUsageComplete(usage)) usagePartial = true;
     return { ...vm, usage };
   }) : items;
   return delay({ items: withUsage, page: { limit: 25, next_cursor: null }, usage_partial: filters.includeUsage ? usagePartial : undefined, usage_unavailable: filters.includeUsage ? false : undefined });
@@ -289,6 +289,10 @@ function mockVMUsage(vm: ManagedVM): VMUsage {
     memory_used_bytes: observation.metrics.memory_used_bytes,
     disk_used_bytes: observation.metrics.disk_used_bytes,
   };
+}
+
+function mockUsageComplete(usage: VMUsage): boolean {
+  return usage.state === "available" && [usage.cpu_usage_percent, usage.memory_used_bytes, usage.disk_used_bytes].every((metric) => metric.state === "available");
 }
 
 export async function getVMObservation(taskId: string): Promise<VMObservation> {

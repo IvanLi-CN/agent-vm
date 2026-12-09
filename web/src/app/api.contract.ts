@@ -52,6 +52,20 @@ describe("real management API client", () => {
     expect(JSON.parse(String(request.body))).toMatchObject({ expected_generation: "7", target_version: "vm:task:7" });
   });
 
+  it("serializes VM list sorting and usage selection", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(validSession()))
+      .mockResolvedValueOnce(response({ items: [], page: { limit: 25, next_cursor: null }, usage_partial: false, usage_unavailable: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { listVMs } = await import("./api");
+
+    await listVMs({ q: "task", sort: "memory", order: "desc", includeUsage: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/session");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/v1/vms?limit=25&q=task&sort=memory&order=desc&include=usage");
+  });
+
   it("rejects an incomplete management session before enabling the shell", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(response({ ...validSession(), expires_at: "not-a-date" }));
     vi.stubGlobal("fetch", fetchMock);
