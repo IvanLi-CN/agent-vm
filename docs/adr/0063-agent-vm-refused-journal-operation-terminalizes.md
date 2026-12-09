@@ -25,13 +25,13 @@
 6. **手工编辑 state database 不再是常规逃生路径。** 被确定性拒绝的 row 由维护 lane 自动终结，不需要绕过 journal 合同；无法排除 native effect 或无法证实持久身份的拒绝仍会保持 `pending`，此时准入保持关闭，运维者必须先解决被指明的阻塞对象（其他 pending intent、lease deadline、native 归属），再重试 reconcile。
 7. **被放行且未记录结果的启动在证明无进程后终结。** `worker` 为 `starting`、`start_attempted` 为 true 且不存在 pid、process group、start time 的 row 既不会得到目标围栏的确定性拒绝，也不能重派：`acquire` 一类动作越过 native barrier 后重放原生意图本身就是 journal 合同禁止的。它必须在两个恢复边界之一终结：调用者持有跨进程 drain 与 maintenance 锁、不在 worker 派发内，驻留 native authority 证明没有存活子进程且 Incus 没有后台操作，记录在案的 worker 也没有任何进程身份——这就是 `recoverAttemptedDestroyStart` 已经采集的同一份静止依据，不复用更弱的证明。终结写为 `error` 的 `operation_outcome_unknown`，保留原 worker 证据、静止依据与 `outcome_verified=false`：被放行的启动可能已产生部分原生效果，所以断言的是「结果未知」，既不是成功也不是失败。任何已记录身份或无法证明的静止都让该行继续保持 `pending` 并继续关闭准入；本条也不放宽第 3、4 条的重试准入。`destroy` 不适用本条，它走自己要求目标已进入 `deleting`、且 release drain 由本次交接持有的 rearm 路径。
 
-8. **死 worker + 宿主静止的 pending row 不再等待 task 状态或 later witness。** 一条 pending row 的 worker 为 `finished`/`exited`、带完整 pid、process group 与 start time，按身份确认进程已死，且驻留 native authority 在恢复边界上证明没有存活子进程与 Incus 后台操作时，维护轮或启动恢复必须把它写为 `error` 的 `operation_outcome_unknown`，保留原 request、worker 与静止依据，不修改 task、lease、端口或 native 设备。理由是准入不能因为单个 session 的不确定 row 永久关闭；终结为 unknown 不把未验证的原生效果伪装成 success 或 error，后续 release/destroy/port 操作仍负责原生清理。带身份的行仍先按身份核对存活，静止证明只用于终结 journal，不替代存活核对；`destroy` 先走自己的 rearm 路径，但死 worker + 静止同样适用本项。
+8. **死 worker + 宿主静止的 pending row 不再等待 task 状态或 later witness。** 一条 pending row 的 worker 为 `finished`/`exited`、带完整 pid、process group 与 start time，按身份确认进程已死，且驻留 native authority 在恢复边界上证明没有存活子进程与 Incus 后台操作时，维护轮或启动恢复必须把它写为 `error` 的 `operation_outcome_unknown`，保留原 request、worker 与静止依据，不修改 task、lease、端口或 native 设备。理由是准入不能因为单个 session 的不确定 row 永久关闭；终结为 unknown 不把未验证的原生效果伪装成 success 或 error，后续 release/destroy/port 操作仍负责原生清理。带身份的行仍先按身份核对存活，静止证明只用于终结 journal，不替代存活核对；`destroy` 先走自己的 rearm 路径，但死 worker + 静止同样适用本项。由确定性维护消费者拥有的 row 是例外：`timer-expire` 与 `maintenanceCleanup` 的固定 operation ID 会被重放，任何非 success 结果都是致命 replay error，因此这些 row 必须保持 `pending`，由对应消费者完成 expiry 或原生清理。
 
 ## 取舍
 
 选择自动终结而不是永久保持 pending：代价是把一个确定性拒绝误判为「无 native effect」的风险，收益是整个控制面的准入不再被一条无法收敛的 row 永久关闭。
 
-第 8 条把可用性放在「等待 task 离开 active」之上：代价是可能留下一个需要后续清理的原生对象，收益是死 worker 且宿主静止的单条 pending row 不能永久关闭整机准入。worker 仍存活、身份无法验证或静止无法证明的 row 仍保持 `pending` 并关闭准入。终结结果始终是 `operation_outcome_unknown`，且不修改原生状态，因此不会把不确定效果伪装成成功。
+第 8 条把可用性放在「等待 task 离开 active」之上：代价是可能留下一个需要后续清理的原生对象，收益是除确定性维护消费者拥有的 row 外，死 worker 且宿主静止的单条 pending row 不能永久关闭整机准入。worker 仍存活、身份无法验证或静止无法证明的 row 仍保持 `pending` 并关闭准入。终结结果始终是 `operation_outcome_unknown`，且不修改原生状态，因此不会把不确定效果伪装成成功。
 
 风险由两条约束限制：拒绝码只来自 native barrier 之前的围栏，且 `outcome_verified` / `phase` 的显式不确定证据仍然优先。放行 scoped 重试并不放宽 worker 身份校验——它要求比既有 `admin-reconcile` 路径更严格的「没有留下进程」证据，并且真正的安全证明仍由重新执行的分发本身给出，而不是由重试决定。
 
