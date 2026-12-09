@@ -10,7 +10,7 @@ description: 在明确的基础设施任务中维护已配置的 native Incus Ag
 CLI 见 [v1.8.0 命令合同](https://github.com/IvanLi-CN/agent-vm/blob/v1.8.0/docs/specs/agent-vm/contracts/cli.md)；生命周期和容量策略由 [v1.8.0 SPEC](https://github.com/IvanLi-CN/agent-vm/blob/v1.8.0/docs/specs/agent-vm/SPEC.md) 维护。
 
 进行控制面重建或恢复时，遵循 [v1.8.0 拓扑与恢复运行手册](https://github.com/IvanLi-CN/agent-vm/blob/v1.8.0/docs/specs/agent-vm/OPERATIONS.md)。
-该手册区分已配置的 control entry、control environment LXC、managed Incus system container 和任何未经验证的下层宿主机；它不授权宿主机维护，也不授权猜测 rebuild path。
+该手册区分已配置的 control entry、控制环境 LXC、managed Incus system container 和任何未经验证的下层宿主机；它不授权宿主机维护，也不授权猜测 rebuild path。
 
 ## 检查与维护
 
@@ -75,7 +75,7 @@ Native age timer 独立选择至少 idle 24 小时的 cache；admission 触发�
 不得全局 flush conntrack。
 
 只能在 CT 的 Incus pool filesystem 内检查实际 disk allocation 和当前 free space。
-Host virtualization platform storage inspection 和外部 capacity probe 不属于本 Skill；不得请求虚拟化平台 address 或 access。
+宿主虚拟化平台的 storage inspection 和外部 capacity probe 不属于本 Skill；不得请求虚拟化平台 address 或 access。
 缺少本机测量时必须阻止 admission。
 CPU/RAM 使用独立 budget。
 Pressure 不得停止 effective lease。
