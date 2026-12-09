@@ -2387,6 +2387,13 @@ func (s *Service) terminalizeDeadWorkerOperations(ctx context.Context, pending [
 		if current == nil || stringValue(current.Response["outcome"]) != "pending" {
 			continue
 		}
+		// Deterministic maintenance consumers replay a fixed operation ID and
+		// treat any non-success outcome as a fatal replay error. Closing such a
+		// row here would remove the retry that finishes the task's native
+		// cleanup or expiry, so leave it pending for that consumer.
+		if current.Action == "timer-expire" || (current.SessionID != nil && current.Generation != nil && current.OperationID == maintenanceCleanupOperationID(current.Action, *current.SessionID, *current.Generation)) {
+			continue
+		}
 		worker, ok := current.Response["worker"].(map[string]any)
 		if !ok || workerOwnershipUnresolved(worker) {
 			continue

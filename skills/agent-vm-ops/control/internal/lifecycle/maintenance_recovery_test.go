@@ -175,6 +175,59 @@ func TestMaintenanceKeepsTaskPageFailureWhenPendingRowResolves(t *testing.T) {
 	}
 }
 
+func TestMaintenanceKeepsDeterministicMaintenanceRowsPending(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		action      string
+		operationID func(string, int64) string
+	}{
+		{
+			name:        "timer-expire",
+			action:      "timer-expire",
+			operationID: func(session string, _ int64) string { return "timer-expire-" + session },
+		},
+		{
+			name:        "maintenance release",
+			action:      "release",
+			operationID: func(session string, generation int64) string { return maintenanceCleanupOperationID("release", session, generation) },
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			store, err := state.OpenForTest(filepath.Join(t.TempDir(), "deterministic-maintenance.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			ctx := context.Background()
+			lease := nowString(now.Add(time.Hour))
+			task := state.Task{TaskID: "active-peer", SessionID: "active-peer", Generation: 2, State: stateActive, InstanceName: "instance-active-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+			if err := store.InsertTask(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			operationID := testCase.operationID(task.SessionID, task.Generation)
+			if err := store.RecordOperation(ctx, operationID, testCase.action, &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}}); err != nil {
+				t.Fatal(err)
+			}
+			guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{}, tasks: map[string]state.Task{task.InstanceName: task}}}
+			cfg := config.Defaults()
+			cfg.StateDB = store.Path()
+			cfg.Network = ""
+			cfg.NetworkACL = ""
+			service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
+			service.MarkReady()
+			_ = service.RunMaintenance(ctx, maintenanceReconcileLane)
+			operation, err := store.GetOperation(ctx, operationID)
+			if err != nil || operation == nil || operation.Response["outcome"] != "pending" {
+				t.Fatalf("operation = %#v, error = %v; want the deterministic row to stay pending", operation, err)
+			}
+			if err := service.maintenanceAdmission(ctx); err == nil {
+				t.Fatal("admission reopened with a deterministic maintenance row pending")
+			}
+		})
+	}
+}
+
 func TestMaintenanceUnverifiedJournalDoesNotStarveExpiry(t *testing.T) {
 	f := newScopedFixture(t)
 	ctx := context.Background()
