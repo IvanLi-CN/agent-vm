@@ -90,7 +90,7 @@ Do not rely on `storage.images_volume` alone for this problem. It is an optional
 
 ## Routine recovery through the CT control alias
 
-Use the configured SSH control alias that resolves directly to the CT. Do not use a host virtualization platform address or host-side container execution for native runtime maintenance when the CT control alias is available.
+Use the configured SSH control alias that resolves directly to the CT. Do not use a host virtualization platform address or host-side container execution command for native runtime maintenance when the CT control alias is available.
 
 The installed native entrypoint is normally:
 
