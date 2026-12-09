@@ -60,8 +60,8 @@ class AgentVmDocumentationTests(unittest.TestCase):
         for phrase in (
             "Codex client",
             "Agent VM control endpoint",
-            "CT109 LXC",
-            "Incus container inside CT109",
+            "控制环境 LXC",
+            "Incus container inside control environment LXC",
             "Underlying hosting source",
             "not proof of the underlying host",
             "Unknown underlying hosting source",

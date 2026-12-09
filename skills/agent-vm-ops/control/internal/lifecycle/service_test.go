@@ -522,6 +522,65 @@ func TestLegacyRenewalDefaultUsesThirtyMinutes(t *testing.T) {
 	}
 }
 
+type blockingDeviceAddGuest struct {
+	*startupGuest
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (guest *blockingDeviceAddGuest) DeviceAdd(ctx context.Context, _, _, _ string, _ map[string]string) error {
+	close(guest.entered)
+	<-guest.release
+	return ctx.Err()
+}
+
+func TestJournaledMutationSurvivesClientCancellation(t *testing.T) {
+	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "client-cancellation.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	lease := nowString(time.Now().Add(time.Hour))
+	vmIP := "10.0.0.5"
+	if err := store.InsertTask(ctx, state.Task{TaskID: "cancel-task", SessionID: "cancel-session", Generation: 1, State: stateActive, InstanceName: "cancel-instance", LeaseExpiresAt: &lease, VMIP: &vmIP, CreatedAt: nowString(time.Now()), UpdatedAt: nowString(time.Now()), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	guest := &blockingDeviceAddGuest{startupGuest: &startupGuest{}, entered: entered, release: release}
+	cfg := config.Defaults()
+	cfg.StateDB = store.Path()
+	cfg.PortStart, cfg.PortEnd = 24000, 24010
+	service := New(store, cfg, Options{Guest: guest})
+	clientCtx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, dispatchErr := service.Dispatch(clientCtx, protocol.Request{"protocol": protocol.Version, "action": "port-add", "session_id": "cancel-session", "generation": int64(1), "operation_id": "cancel-port-add", "name": "web", "port_protocol": "tcp", "vm_port": int64(8080)})
+		result <- dispatchErr
+	}()
+	select {
+	case <-entered:
+	case err := <-result:
+		t.Fatalf("port-add failed before native work: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("port-add did not reach native work")
+	}
+	cancel()
+	close(release)
+	if err := <-result; err != nil {
+		t.Fatalf("port-add with a cancelled client context = %#v", err)
+	}
+	operation, err := store.GetOperation(ctx, "cancel-port-add")
+	if err != nil || operation == nil || stringValue(operation.Response["outcome"]) != "success" {
+		t.Fatalf("port-add journal = %#v, error = %v", operation, err)
+	}
+	pending, err := store.PendingOperations(ctx)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending = %#v, error = %v", pending, err)
+	}
+}
+
 func TestAcquirePersistsPhysicalReservationWhilePreparing(t *testing.T) {
 	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
 	if err != nil {

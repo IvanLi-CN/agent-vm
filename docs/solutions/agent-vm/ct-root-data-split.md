@@ -18,7 +18,7 @@ related_specs:
 
 Use this procedure when an Agent VM control environment stores its Incus directory pool below the same filesystem as the CT root filesystem, and growth of container data can exhaust the filesystem needed by SQLite, systemd, Incus and the native controller.
 
-The goal is to keep the existing CT and existing Incus pool identity while moving the CT system files to a small system volume and retaining the old root volume as a data volume. Incus image staging must also be moved off the small system volume because image unpacking uses its global `images` directory before the final pool volume is created. This is a one-time infrastructure migration; routine Agent VM maintenance must not require PVE host access.
+The goal is to keep the existing CT and existing Incus pool identity while moving the CT system files to a small system volume and retaining the old root volume as a data volume. Incus image staging must also be moved off the small system volume because image unpacking uses its global `images` directory before the final pool volume is created. This is a one-time infrastructure migration; routine Agent VM maintenance must not require host virtualization platform access.
 
 # Symptoms
 
@@ -40,7 +40,7 @@ The correct separation is filesystem-level: mount the old root volume as a CT da
 
 ## One-time storage migration
 
-The PVE operator owns this one-time layout change. Use an explicit maintenance window and exact volume identities.
+The host virtualization platform operator owns this one-time layout change. Use an explicit maintenance window and exact volume identities.
 
 1. Stop the existing CT and mount its current root volume read-only for measurement where possible.
 2. Measure system content separately from the configured `storage_path`. Do not copy the pool data into the new system volume.
@@ -90,7 +90,7 @@ Do not rely on `storage.images_volume` alone for this problem. It is an optional
 
 ## Routine recovery through the CT control alias
 
-Use the configured SSH control alias that resolves directly to the CT. Do not use a PVE host address or `pct exec` for native runtime maintenance when the CT control alias is available.
+Use the configured SSH control alias that resolves directly to the CT. Do not use a host virtualization platform address or host-side container execution command for native runtime maintenance when the CT control alias is available.
 
 The installed native entrypoint is normally:
 
@@ -159,7 +159,7 @@ For a bounded end-to-end check, use a unique test session through the protocol 4
 
 ## Temporary migration residue
 
-The one-time PVE copy may leave only an empty temporary mount directory after unmounting the new system volume. Verify it is not a mount point and is empty before removing it with `rmdir`. Never remove the new system volume, the old data volume, the CT configuration, or the original pool path.
+The one-time copy on the host virtualization platform may leave only an empty temporary mount directory after unmounting the new system volume. Verify it is not a mount point and is empty before removing it with `rmdir`. Never remove the new system volume, the old data volume, the CT configuration, or the original pool path.
 
 # Guardrails / Reuse Notes
 

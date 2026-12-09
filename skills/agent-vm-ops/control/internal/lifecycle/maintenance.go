@@ -232,6 +232,7 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 			s.reconcilePendingAbsentDestroy,
 			s.recoverPending,
 			s.reconcileCachedReleases,
+			s.reconcileEffectiveAcquireOperations,
 			s.reconcileOrphanedAcquireOperations,
 		} {
 			if reconcileErr := reconcile(pendingCtx, one); reconcileErr != nil {
@@ -250,8 +251,10 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 		page.nextOperationID = pending[index].OperationID
 		page.operationCursorUpdated = true
 	}
-	if reconcileErr := s.reconcileSupersededOperations(ctx, pending); reconcileErr != nil && firstErr == nil {
-		firstErr = reconcileErr
+	if reconcileErr := s.reconcileSupersededOperations(ctx, pending); reconcileErr != nil {
+		if firstErr == nil || protocol.AsError(firstErr).Code == "operation_unverified" {
+			firstErr = reconcileErr
+		}
 	}
 	if !morePending && (len(pending) == 0 || page.nextOperationID == pending[len(pending)-1].OperationID) {
 		page.nextOperationAt = ""
@@ -261,12 +264,32 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 
 	tasksPage, err := s.reconcileMaintenanceTaskPage(ctx, afterTaskID)
 	if err != nil {
-		if firstErr == nil {
+		if firstErr == nil || protocol.AsError(firstErr).Code == "operation_unverified" {
 			firstErr = err
 		}
 	}
 	page.nextTaskID = tasksPage.nextTaskID
 	page.taskCursorUpdated = tasksPage.taskCursorUpdated
+	// The page context may already be spent by the pending and task pages. The
+	// terminalization lane must still get a live slice: drop the parent deadline
+	// (values, including the recovery fence, are preserved) and bound it anew.
+	terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), maintenanceBudget)
+	if terminalErr := s.terminalizeDeadWorkerOperations(terminalCtx, pending); terminalErr != nil {
+		if firstErr == nil || protocol.AsError(firstErr).Code == "operation_unverified" {
+			firstErr = terminalErr
+		}
+	}
+	cancelTerminal()
+	if firstErr != nil && !morePending && protocol.AsError(firstErr).Code == "operation_unverified" {
+		// The page context may be spent; a canceled query would look like a
+		// non-empty journal and keep the failed round. Bound a fresh read.
+		remainingCtx, cancelRemaining := context.WithTimeout(context.WithoutCancel(ctx), maintenanceBudget)
+		remaining, _, remainingErr := s.Store.PendingOperationsPageAfter(remainingCtx, "", "", 1)
+		cancelRemaining()
+		if remainingErr == nil && len(remaining) == 0 {
+			firstErr = nil
+		}
+	}
 	return page, firstErr
 }
 

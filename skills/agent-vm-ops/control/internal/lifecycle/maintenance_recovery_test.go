@@ -3,14 +3,273 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/config"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/native"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/protocol"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/state"
 )
+
+func TestMaintenanceTerminalizesDeadWorkerPendingOperation(t *testing.T) {
+	cases := []struct {
+		name          string
+		worker        func(time.Time) map[string]any
+		quiescenceErr error
+		wantPending   bool
+	}{
+		{
+			name: "finished",
+			worker: func(now time.Time) map[string]any {
+				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}
+			},
+		},
+		{
+			name: "exited with observation",
+			worker: func(now time.Time) map[string]any {
+				return map[string]any{"state": "exited", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "observed_at": nowString(time.Now().Add(-time.Minute))}
+			},
+		},
+		{
+			name: "quiescence unproven",
+			worker: func(now time.Time) map[string]any {
+				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}
+			},
+			quiescenceErr: fmt.Errorf("native work remains"),
+			wantPending:   true,
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			store, err := state.OpenForTest(filepath.Join(t.TempDir(), "dead-worker.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			ctx := context.Background()
+			lease := nowString(now.Add(time.Hour))
+			task := state.Task{TaskID: "active-peer", SessionID: "active-peer", Generation: 2, State: stateActive, InstanceName: "instance-active-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+			if err := store.InsertTask(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.UpsertPort(ctx, state.Port{TaskID: task.TaskID, Generation: task.Generation, PortName: "ssh", Protocol: "tcp", HostPort: 20000, VMPort: 22, DeviceName: "proxy-ssh-tcp", State: "active", CreatedAt: nowString(now)}); err != nil {
+				t.Fatal(err)
+			}
+			operationID := "dead-worker-port-remove"
+			request := protocol.Request{"protocol": protocol.Version, "action": "port-remove", "session_id": task.SessionID, "generation": task.Generation, "operation_id": operationID, "name": "ssh", "port_protocol": "tcp"}
+			digest, err := protocol.Digest(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.RecordOperation(ctx, operationID, "port-remove", &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": testCase.worker(now)}); err != nil {
+				t.Fatal(err)
+			}
+			guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{}, tasks: map[string]state.Task{task.InstanceName: task}}, quiescenceErr: testCase.quiescenceErr}
+			cfg := config.Defaults()
+			cfg.StateDB = store.Path()
+			cfg.Network = ""
+			cfg.NetworkACL = ""
+			service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
+			service.MarkReady()
+			roundErr := service.RunMaintenance(ctx, maintenanceReconcileLane)
+			operation, err := store.GetOperation(ctx, operationID)
+			if err != nil || operation == nil {
+				t.Fatalf("operation = %#v, error = %v", operation, err)
+			}
+			if testCase.wantPending {
+				if operation.Response["outcome"] != "pending" {
+					t.Fatalf("outcome = %#v, want pending", operation.Response["outcome"])
+				}
+				if roundErr == nil {
+					t.Fatal("round succeeded without quiescence")
+				}
+				if code := protocol.AsError(roundErr).Code; code != "startup_reconcile_required" {
+					t.Fatalf("round error = %s, want startup_reconcile_required", code)
+				}
+				if err := service.maintenanceAdmission(ctx); err == nil {
+					t.Fatal("admission reopened without quiescence")
+				}
+				return
+			}
+			if roundErr != nil {
+				t.Fatalf("round = %v", roundErr)
+			}
+			if operation.Response["outcome"] != "error" {
+				t.Fatalf("outcome = %#v, want error", operation.Response["outcome"])
+			}
+			control, ok := operation.Response["error"].(map[string]any)
+			if !ok || control["code"] != "operation_outcome_unknown" {
+				t.Fatalf("error = %#v", operation.Response["error"])
+			}
+			if operation.Response["_request"] == nil || operation.Response["worker"] == nil {
+				t.Fatal("original request or worker evidence was lost")
+			}
+			pending, err := store.PendingOperations(ctx)
+			if err != nil || len(pending) != 0 {
+				t.Fatalf("pending = %#v, error = %v", pending, err)
+			}
+			if err := service.maintenanceAdmission(ctx); err != nil {
+				t.Fatalf("admission = %v", err)
+			}
+			current, err := store.GetTask(ctx, map[string]any{"task_id": task.TaskID})
+			if err != nil || current == nil || current.State != stateActive || current.LeaseExpiresAt == nil {
+				t.Fatalf("task = %#v, error = %v", current, err)
+			}
+			ports, err := store.ListPorts(ctx, task.TaskID)
+			if err != nil || len(ports) != 1 {
+				t.Fatalf("ports = %#v, error = %v", ports, err)
+			}
+		})
+	}
+}
+
+func TestMaintenanceKeepsTaskPageFailureWhenPendingRowResolves(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "task-page-failure.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	lease := nowString(now.Add(time.Hour))
+	active := state.Task{TaskID: "active-peer", SessionID: "active-peer", Generation: 2, State: stateActive, InstanceName: "instance-active-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+	closing := state.Task{TaskID: "closing-peer", SessionID: "closing-peer", Generation: 1, State: stateClosing, InstanceName: "instance-closing-peer", CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+	for _, task := range []state.Task{active, closing} {
+		if err := store.InsertTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpsertPort(ctx, state.Port{TaskID: task.TaskID, Generation: task.Generation, PortName: "ssh", Protocol: "tcp", HostPort: 20000 + int64(len(task.TaskID)), VMPort: 22, DeviceName: "proxy-ssh-tcp", State: "active", CreatedAt: nowString(now)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	operationID := "dead-worker-port-remove"
+	request := protocol.Request{"protocol": protocol.Version, "action": "port-remove", "session_id": active.SessionID, "generation": active.Generation, "operation_id": operationID, "name": "ssh", "port_protocol": "tcp"}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOperation(ctx, operationID, "port-remove", &active.SessionID, &active.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}}); err != nil {
+		t.Fatal(err)
+	}
+	guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{stopErr: fmt.Errorf("stop failed")}, tasks: map[string]state.Task{active.InstanceName: active, closing.InstanceName: closing}}}
+	cfg := config.Defaults()
+	cfg.StateDB = store.Path()
+	cfg.Network = ""
+	cfg.NetworkACL = ""
+	service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
+	service.MarkReady()
+	roundErr := service.RunMaintenance(ctx, maintenanceReconcileLane)
+	if roundErr == nil {
+		t.Fatal("round succeeded despite a task-page failure")
+	}
+	operation, err := store.GetOperation(ctx, operationID)
+	if err != nil || operation == nil || operation.Response["outcome"] != "error" {
+		t.Fatalf("operation = %#v, error = %v", operation, err)
+	}
+	if err := service.maintenanceAdmission(ctx); err == nil {
+		t.Fatal("admission reopened despite a task-page failure")
+	}
+}
+
+func TestMaintenanceKeepsDeterministicMaintenanceRowsPending(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		action      string
+		operationID func(string, int64) string
+	}{
+		{
+			name:        "timer-expire",
+			action:      "timer-expire",
+			operationID: func(session string, _ int64) string { return "timer-expire-" + session },
+		},
+		{
+			name:        "maintenance release",
+			action:      "release",
+			operationID: func(session string, generation int64) string { return maintenanceCleanupOperationID("release", session, generation) },
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+			store, err := state.OpenForTest(filepath.Join(t.TempDir(), "deterministic-maintenance.sqlite3"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			ctx := context.Background()
+			lease := nowString(now.Add(time.Hour))
+			task := state.Task{TaskID: "active-peer", SessionID: "active-peer", Generation: 2, State: stateActive, InstanceName: "instance-active-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+			if err := store.InsertTask(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			operationID := testCase.operationID(task.SessionID, task.Generation)
+			if err := store.RecordOperation(ctx, operationID, testCase.action, &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}}); err != nil {
+				t.Fatal(err)
+			}
+			guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{}, tasks: map[string]state.Task{task.InstanceName: task}}}
+			cfg := config.Defaults()
+			cfg.StateDB = store.Path()
+			cfg.Network = ""
+			cfg.NetworkACL = ""
+			service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
+			service.MarkReady()
+			_ = service.RunMaintenance(ctx, maintenanceReconcileLane)
+			operation, err := store.GetOperation(ctx, operationID)
+			if err != nil || operation == nil || operation.Response["outcome"] != "pending" {
+				t.Fatalf("operation = %#v, error = %v; want the deterministic row to stay pending", operation, err)
+			}
+			if err := service.maintenanceAdmission(ctx); err == nil {
+				t.Fatal("admission reopened with a deterministic maintenance row pending")
+			}
+		})
+	}
+}
+
+func TestStartupReconcileTerminalizesDeadWorkerBeforeEarlyReturn(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "startup-dead-worker.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	lease := nowString(now.Add(time.Hour))
+	task := state.Task{TaskID: "cached-peer", SessionID: "cached-peer", Generation: 1, State: stateCached, InstanceName: "instance-cached-peer", LeaseExpiresAt: &lease, CreatedAt: nowString(now), UpdatedAt: nowString(now), ResourcesJSON: "{}", ResourceReservationJSON: "{}"}
+	if err := store.InsertTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	operationID := "cached-release-uncertain"
+	request := protocol.Request{"protocol": protocol.Version, "action": "release", "session_id": task.SessionID, "generation": task.Generation, "operation_id": operationID}
+	digest, err := protocol.Digest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOperation(ctx, operationID, "release", &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}}); err != nil {
+		t.Fatal(err)
+	}
+	guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{}, tasks: map[string]state.Task{task.InstanceName: task}}}
+	cfg := config.Defaults()
+	cfg.StateDB = store.Path()
+	cfg.Network = ""
+	cfg.NetworkACL = ""
+	service := New(store, cfg, Options{Guest: guest, Clock: func() time.Time { return now }, LockDir: t.TempDir(), Resident: true})
+	service.MarkReady()
+	startupErr := service.StartupReconcile(ctx)
+	if startupErr != nil && protocol.AsError(startupErr).Code == "operation_unverified" {
+		t.Fatalf("startup returned the cached-release placeholder instead of terminalizing: %v", startupErr)
+	}
+	operation, err := store.GetOperation(ctx, operationID)
+	if err != nil || operation == nil || operation.Response["outcome"] != "error" {
+		t.Fatalf("operation = %#v, error = %v", operation, err)
+	}
+	control, ok := operation.Response["error"].(map[string]any)
+	if !ok || control["code"] != "operation_outcome_unknown" {
+		t.Fatalf("error = %#v", operation.Response["error"])
+	}
+}
 
 func TestMaintenanceUnverifiedJournalDoesNotStarveExpiry(t *testing.T) {
 	f := newScopedFixture(t)

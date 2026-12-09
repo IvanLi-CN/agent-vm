@@ -61,6 +61,8 @@ cached ── acquire ──> preparing ── native verified ──> active
 
 `worker` 记录为 `starting`、`start_attempted` 为 true 且不存在 pid、process group 与 start time 的 pending row 属于另一类：它已经越过 native barrier，因此既没有目标围栏可以确定性拒绝它，也不能按同一 operation 重放。维护轮与启动恢复这两个恢复边界必须复用 `recoverAttemptedDestroyStart` 已经采集的同一份静止证据——调用者不在 worker 派发内、驻留 native authority 没有存活子进程、Incus 没有后台操作——把它终结为 `error` 的 `operation_outcome_unknown`，保留原 worker 证据、静止依据与 `outcome_verified=false`，因此断言的是「结果未知」而不是成功或失败。任何已记录身份或无法证明的静止都必须保持 `pending` 并继续阻止准入；`destroy` 仍走自身要求目标已进入 `deleting` 与 release drain 归属的 rearm 路径。该终结解除准入与发布静止阻塞，因为该行不再计入 `pending_operations`；未标记 `_historical_reconciled` 的记录仍按运行手册的保留与迁移规则处理。
 
+`worker` 为 `finished`/`exited`、带完整 pid、process group 与 start time、按身份确认进程已死，且驻留 native authority 在恢复边界上证明没有存活子进程与 Incus 后台操作时，维护轮与启动恢复必须把该 pending row 终结为 `error` 的 `operation_outcome_unknown`，不再要求 task 已进入 `cached` 或存在 later successful witness。终结保留原 request、worker 与静止依据，不修改 task、lease、端口或 native 设备；原生清理由后续 release/destroy/port 操作负责。准入不能因为死 worker 且宿主静止的单条 row 永久关闭；终结为 unknown 不等于把未验证效果宣告为成功。worker 仍存活、身份无法验证或静止无法证明的 row 继续保持 `pending` 并关闭准入。`destroy` 先走自身要求目标已进入 `deleting` 且 release drain 归属的 rearm 路径；死 worker 且静止同样适用本段。由确定性维护消费者拥有的 row 是例外：`timer-expire` 与 `maintenanceCleanup` 的固定 operation ID 会被重放，任何非 success 结果都是致命 replay error，终结它们会移除 expiry/cleanup 的重试，因此这些 row 保持 `pending`。
+
 ## Generation 与本地 journal 对账
 
 控制面返回的 `generation`、`state`、`lease_expires_at` 和 `pending_operation_count` 优先于客户端本地缓存。只有在 status 明确证明 task 为 `cached`、没有有效 lease、guest 不可用、pending operation count 为零且该计数完整时，客户端才可标记 local state stale；客户端发现 local generation 小于 server generation 时，也必须标记 local journal stale，保留原始文件供审计，但不得据此发送旧 generation mutation。

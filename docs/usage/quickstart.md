@@ -28,7 +28,7 @@ agent-vm --session-id <session> status
 agent-vm --session-id <session> ssh
 ```
 
-`acquire` 创建或复用所选会话的受管容器，并返回任务、代次、租约和连接所需的结构化结果。资源请求、镜像绑定和准入判断由控制端负责；客户端不直接访问 Incus、PVE 或状态数据库。
+`acquire` 创建或复用所选会话的受管容器，并返回任务、代次、租约和连接所需的结构化结果。资源请求、镜像绑定和准入判断由控制端负责；客户端不直接访问 Incus、虚拟化平台或状态数据库。
 
 连接来宾前先使用 `ssh-info` 验证当前任务的端点、host key 和会话代次；控制 Token 不等同于任意来宾命令授权。文件传输使用 `upload`、`download`、`export` 或 `sync`，这些命令不会隐式延长租约。
 

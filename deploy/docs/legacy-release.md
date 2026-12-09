@@ -2,7 +2,7 @@
 
 从同一个 checkout 的 Agent Toolkit revision 安装匹配的客户端、Go 控制服务、兼容桥、槽位外部署控制器和 systemd 资源。将 revision 与文件校验和记录在受保护的运维记录中，不创建已安装源码分支。下方没有槽位后缀的单服务路径是 format-2 兼容基线；目标蓝绿布局和事务边界见[Deployd 合同](../../docs/specs/agent-vm/contracts/deployment-controller.md)以及[蓝绿资源](../../docs/deployment/blue-green.md)。
 
-如果必须重建或恢复控制环境，应保留 state 和 container data，并在替换文件前遵循[拓扑与恢复运行手册](../../docs/specs/agent-vm/OPERATIONS.md)。本部署参考不识别 CT109 下方的宿主机，也不提供宿主机重建流程。
+如果必须重建或恢复控制环境，应保留 state 和 container data，并在替换文件前遵循[拓扑与恢复运行手册](../../docs/specs/agent-vm/OPERATIONS.md)。本部署参考不识别控制环境 LXC 下方的宿主机，也不提供宿主机重建流程。
 
 | 面 | 部署输入 |
 | --- | --- |
@@ -37,7 +37,7 @@ control-plane release 是一个逻辑 compatibility unit，包含 local client�
 
 公共 manifest、wrapper、publisher 和 failure-state contract 见[Agent VM 控制面发布合同](../../docs/specs/agent-vm/contracts/release.md)。只有使用 owner 提供的 deployment input 时才能运行仓库脚本；不得把这些 input 写入仓库。
 
-发布是人工且由运维者负责的操作。在目标蓝绿布局中，运维者通过受保护的本机 deployd socket 使用 `agent-vm-deploy`；SSH/wrapper 发布保留为兼容路径。 Prometheus 只访问 deployd 的内部 `GET /metrics`，不访问槽位 socket、部署 SQLite、snapshot 文件或 Caddy。切换期间两个槽位可以同时存活，因此 deployd 输出的槽位级指标必须带 `slot` label；Prometheus 只配置 deployd 一个 scrape target。不得把两个槽位都配置为共享的 `/run/agent-vm-native/metrics`，否则 snapshot 会互相覆盖。它解析明确的 source revision，在本地 build 和 check manifest，暂存精确候选产物，并在 activation 前验证 owner、mode、syntax、checksum、unit contents、readiness、capability、controller role、traffic counter 和 native quiescence。部署身份可以调用用于旧版受保护产物和 systemd 路径的最小范围 root-owned wrapper，但不得获得 PVE、host、Incus project-policy、guest、额外 SSH、HTTP 或 gateway access。不得通过公共 `agent-vm` CLI 或 VM guest 发布。
+发布是人工且由运维者负责的操作。在目标蓝绿布局中，运维者通过受保护的本机 deployd socket 使用 `agent-vm-deploy`；SSH/wrapper 发布保留为兼容路径。 Prometheus 只访问 deployd 的内部 `GET /metrics`，不访问槽位 socket、部署 SQLite、snapshot 文件或 Caddy。切换期间两个槽位可以同时存活，因此 deployd 输出的槽位级指标必须带 `slot` label；Prometheus 只配置 deployd 一个 scrape target。不得把两个槽位都配置为共享的 `/run/agent-vm-native/metrics`，否则 snapshot 会互相覆盖。它解析明确的 source revision，在本地 build 和 check manifest，暂存精确候选产物，并在 activation 前验证 owner、mode、syntax、checksum、unit contents、readiness、capability、controller role、traffic counter 和 native quiescence。部署身份可以调用用于旧版受保护产物和 systemd 路径的最小范围 root-owned wrapper，但不得获得虚拟化平台、host、Incus project-policy、guest、额外 SSH、HTTP 或 gateway access。不得通过公共 `agent-vm` CLI 或 VM guest 发布。
 
 remote control release 必须先激活并完成 health check，之后才能修改 local client。固定 wrapper 只会把完整 Bun client package、按 format 选择的 Go binary 或 bridge、带 dependency hash 的 sidecar、release manifest 和 systemd assets 安装到受保护目标。兼容的旧 client 可以带 structured warning 继续使用受支持的 action；不支持的 action、不兼容的 protocol/schema/semantic change、无效 transport 或未验证 checksum 必须在产生副作用前失败。兼容演进保留 protocol 4；breaking change 可能需要显式 coordinated update。无人值守的 control-plane update 默认关闭。
 
@@ -55,4 +55,4 @@ Dashboard 及其 provisioning source 由部署方拥有。指标语义使用[公
 
 ## 运行时维护边界
 
-Go service 在配置的 control environment 内执行 health check、reconciliation、lease expiry、bounded retry、cache age-GC 和 observation sampling。 SSH 只是 request compatibility entry；当 SSH 或 HTTP request adapters 不可用时，direct internal scheduler calls 仍会继续。这些操作不得要求访问 PVE host，也不得使用 `pct exec` 代替 native control path。将 CT root filesystem 与 Incus data pool 一次性分离，包括移动用于 transient image unpacking 的 `/var/lib/incus/images`，属于 operator-owned infrastructure migration，另见[CT root/data split 方案](../../docs/solutions/agent-vm/ct-root-data-split.md)。
+Go service 在配置的 control environment 内执行 health check、reconciliation、lease expiry、bounded retry、cache age-GC 和 observation sampling。 SSH 只是 request compatibility entry；当 SSH 或 HTTP request adapters 不可用时，direct internal scheduler calls 仍会继续。这些操作不得要求访问宿主虚拟化平台，也不得使用宿主侧容器执行命令代替 native control path。将 CT root filesystem 与 Incus data pool 一次性分离，包括移动用于 transient image unpacking 的 `/var/lib/incus/images`，属于 operator-owned infrastructure migration，另见[CT root/data split 方案](../../docs/solutions/agent-vm/ct-root-data-split.md)。

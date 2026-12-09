@@ -14,7 +14,7 @@
 - 管理员可以干预有效租约中的 VM，包括重启、结束租约和销毁，但须展示受影响会话、填写原因、二次确认并留下审计。
 - 默认镜像切换只影响新会话。旧 VM 和缓存继续固定原镜像；换镜像需要明确销毁并重建。见 [ADR 0041](../adr/0041-agent-vm-session-pinned-image-identity.md)。
 
-这里的 VM 是 Agent VM 产品术语，底层仍是 Incus system container，不引入 KVM、QEMU 或 `/dev/kvm`。管理台的范围不包含任意 Incus 资源、宿主机、PVE、集群、网络或存储平台管理。
+这里的 VM 是 Agent VM 产品术语，底层仍是 Incus system container，不引入 KVM、QEMU 或 `/dev/kvm`。管理台的范围不包含任意 Incus 资源、宿主机、虚拟化平台、集群、网络或存储平台管理。
 
 本备忘录记录研究结论与推荐架构，不是实施计划，也不表示已上线任何入口。
 
