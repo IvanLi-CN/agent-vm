@@ -124,7 +124,7 @@ Deployd 只删除明确匹配 `migration-*.sqlite3` 的普通文件，不执行�
 
 ## 拓扑与来源
 
-拓扑合同中的固定层名是 `Incus container inside CT109` 和 `Underlying hosting source`；
+拓扑合同中的固定层名是 `Incus container inside control environment LXC` 和 `Underlying hosting source`；
 `Unknown underlying hosting source` 表示下层来源没有证据。
 Configured control endpoint 是入口事实，`not proof of the underlying host`。
 
@@ -132,9 +132,9 @@ Configured control endpoint 是入口事实，`not proof of the underlying host`
 | --- | --- | --- |
 | Codex client | 本机 `agent-vm` CLI 选择 session，记录本机 operation journal，并通过配置的 SSH 发送一个 protocol-4 request。 | 客户端可以识别其配置的 control entry，但不能推断或重建该入口背后的机器。 |
 | Agent VM control endpoint | 配置的 SSH alias/address 到达一次性 control process 及其规范配置、持久状态、lock 和 native timer 资源。 | 这是 control entrypoint，不是下层宿主机、LXC owner、storage provider 或 rebuild authority 的证明。运维记录中的具体私有 address 保留在公共仓库之外。 |
-| CT109 LXC | 部署证据证明 CT109 是包含控制环境以及本部署使用的 Incus client/daemon 边界的 LXC。 | CT109 是部署事实，不声称知道创建、运行或能够重建它的机器。 |
-| CT109 内的 Incus container | 每个 session 最多拥有一个 non-ephemeral Incus system container，通过 native proxy NAT 和明确的 lease/generation 到达。 | Container 的 stopped cache 和 guest data 在逻辑上独立于 control database，但公共合同不承诺独立物理 disk 或独立 storage failure domain。 |
-| 下层 hosting source | 下层 hosting source 未知；没有公共或已验证证据识别 CT109 下方的物理/虚拟机、hypervisor、infrastructure manager 或 storage system。 | 不得用猜测的 PVE、Incus host、CT host、physical disk 或 provisioning API 替代缺失证据。 |
+| 控制环境 LXC | 部署证据证明该 LXC 承载控制环境，并构成此部署使用的 Incus client/daemon 边界。 | 这是部署事实，不声称知道创建、运行或能够重建它的机器。 |
+| 控制环境 LXC 内的 Incus container | 每个 session 最多拥有一个 non-ephemeral Incus system container，通过 native proxy NAT 和明确的 lease/generation 到达。 | Container 的 stopped cache 和 guest data 在逻辑上独立于 control database，但公共合同不承诺独立物理 disk 或独立 storage failure domain。 |
+| 下层 hosting source | 下层 hosting source 未知；没有公共或已验证证据识别控制环境 LXC 下方的物理/虚拟机、hypervisor、infrastructure manager 或 storage system。 | 不得用猜测的虚拟化平台、Incus host、CT host、physical disk 或 provisioning API 替代缺失证据。 |
 
 ## 恢复边界
 
@@ -161,7 +161,7 @@ Native outcome 不确定时，不得 rotate、compact、convert 或 rewrite pend
 ### 恢复匹配的控制组件
 
 1. 如果 control endpoint 不可用，在 provenance boundary 停止，并取得 owner-authorized CT/rebuild evidence。
-   不得尝试其他 address，不得通过假定的 host 进入 CT109，也不得使用猜测的 infrastructure API。
+   不得尝试其他 address，不得通过假定的 host 进入控制环境 LXC，也不得使用猜测的 infrastructure API。
 2. 目标 control environment 可用后，在接触已安装的 client、一次性 control script、configuration 或 native unit 前保持 admission drained。
    如果无法证明 drain state，保持 control service stopped，并将 admission 视为 closed。
 3. 原子恢复一个已批准 release manifest 的 client/control/unit artifact 和规范 configuration，并保持受保护的 ownership 和 mode。
@@ -233,7 +233,7 @@ Transport timeout 或 `outcome: pending` 表示 native effect 不确定，绝不
 不得猜测 ownership（Do not guess ownership）、重置 generation、创建新的 state database、重新 acquire session、删除 cache 或全局清理 mapping；
 不得删除 Incus instance（Do not delete an Incus instance）。
 
-继续操作所需的最低证据包括：control entry 与 CT109 之间的 owner-authorized mapping、匹配的 state/config backup、已安装 revision/checksum、目标 Incus project/pool，以及能够证明 task ownership 和 generation 的 native inventory。
+继续操作所需的最低证据包括：control entry 与控制环境 LXC 之间的 owner-authorized mapping、匹配的 state/config backup、已安装 revision/checksum、目标 Incus project/pool，以及能够证明 task ownership 和 generation 的 native inventory。
 缺少这些证据时，物理/虚拟宿主来源和 rebuild path 都是 blocker；
 正确结果应是 incident report，而不是 cleanup 或 admission。
 

@@ -5,7 +5,7 @@ status: accepted
 # Agent VM 控制面更新边界
 
 Agent VM 控制面仍以运维者拥有的控制环境为权威，因为 Incus 访问、持久生命周期状态、租约代数、native 映射、容量准入和 systemd 维护必须由一个权威统一协调。
-本机 `agent-vm` 客户端仍是版本化 SSH 请求客户端，不得取得 Incus/PVE 管理权，也不得成为第二个控制面。
+本机 `agent-vm` 客户端仍是版本化 SSH 请求客户端，不得取得 Incus/虚拟化平台管理权，也不得成为第二个控制面。
 
 控制面发布、更新和回滚属于运维者拥有的部署工具或流程，不属于公共 `agent-vm` CLI。
 远端一次性控制进程仍是 SSH 请求和 systemd timer 共用的规范执行产物；发布必须显式执行并可审计。
@@ -16,7 +16,7 @@ Agent VM 控制面仍以运维者拥有的控制环境为权威，因为 Incus �
 
 控制面发布是一个逻辑兼容单元，包含本机客户端、远端控制脚本、systemd unit 资源和发布元数据。
 它排除部署配置、凭据、连接材料、状态数据库和 WAL/journal、锁、Incus 容器数据及 guest image。
-发布使用配置好的控制 SSH 入口、运维者专用身份或最小范围的 root-owned 部署 wrapper；它不增加 sshd、gateway、PVE 访问路径或 Agent VM guest 权限。
+发布使用配置好的控制 SSH 入口、运维者专用身份或最小范围的 root-owned 部署 wrapper；它不增加 sshd、gateway、虚拟化平台访问路径或 Agent VM guest 权限。
 
 远端控制脚本或 unit 更新必须在安装前进入 admission drain。
 Drain 会阻止新的 acquire 和 restart 准入，但不会终止在途请求，也不会关闭 expiry、reconciliation 或 cache-cleanup timer；发布会等待 pending operation 和 task transition 收敛，原子替换产物，验证健康状态和 timer state，并且只有检查成功后才能退出 drain。

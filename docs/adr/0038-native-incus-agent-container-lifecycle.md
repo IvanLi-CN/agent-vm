@@ -27,7 +27,7 @@ flowchart LR
     control --> state["SQLite state and journal"]
 ```
 
-The deployment supplies the container-capable Incus project, profile, image, storage pool, network, idmap/nesting and cgroup capabilities. The controller validates the configured identities and fails closed when the profile or storage cannot enforce the requested rootfs and resource limits. The controller does not mutate host or PVE policy as part of a normal session request.
+The deployment supplies the container-capable Incus project, profile, image, storage pool, network, idmap/nesting and cgroup capabilities. The controller validates the configured identities and fails closed when the profile or storage cannot enforce the requested rootfs and resource limits. The controller does not mutate host or virtualization platform policy as part of a normal session request.
 
 The public Agent VM product and protocol remain compatible. Existing `protocol=4`, operation identities, lease generations, journal semantics, action names and fields such as `vm_ip` are preserved; `vm_ip` means the managed guest/container address. SSH remains a compatibility transport, while the Go service and protected UDS are the control authority and future HTTP transports reuse the same internal API.
 

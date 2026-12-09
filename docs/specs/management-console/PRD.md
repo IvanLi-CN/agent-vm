@@ -34,7 +34,7 @@
 
 ## 边界
 
-管理台不提供管理员手动创建 VM、任意 Incus 实例接管、宿主机/PVE 管理、通用网络或存储管理、独立 start/stop/pause、快照/克隆/迁移、Web terminal、镜像自动构建或自动部署控制。Caddy 只负责 TLS、固定路径转发和静态资源，不执行 Forward Auth、身份头注入或资源授权。
+管理台不提供管理员手动创建 VM、任意 Incus 实例接管、宿主机/虚拟化平台管理、通用网络或存储管理、独立 start/stop/pause、快照/克隆/迁移、Web terminal、镜像自动构建或自动部署控制。Caddy 只负责 TLS、固定路径转发和静态资源，不执行 Forward Auth、身份头注入或资源授权。
 
 ## 成功标准
 

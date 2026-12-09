@@ -124,7 +124,7 @@ Deployd 将 `admin-metrics` 和 `admin-status` 作为独立采样通道。缓慢
 
 Prometheus 只拉取 Deployd 的 `/metrics`，部署方通过 `job` 标识该唯一目标。槽位级序列必须带 `slot` 标签；部署级序列不能因为双槽位存活而重复。Grafana 只通过 Prometheus 查询，不读取 Deployd SQLite、槽位快照、Caddy 日志或 Unix socket。
 
-文件系统指标是控制环境内独立的只读观测，与 Incus 数据池的磁盘准入分开。槽位在完成容量快照时采样 `/`、`/var/lib/incus/images` 和已配置的镜像上传暂存目录，Deployd 从该完成快照输出带 `slot` 与 `mountpoint` 的指标；`GET /metrics` 不触发新的文件系统探测。逐个验证路径和字节计数，失败路径输出 `agent_vm_filesystem_up=0` 并省略容量值；不能从来宾 rootfs、数据池用量或 PVE 指标推测这些容量。
+文件系统指标是控制环境内独立的只读观测，与 Incus 数据池的磁盘准入分开。槽位在完成容量快照时采样 `/`、`/var/lib/incus/images` 和已配置的镜像上传暂存目录，Deployd 从该完成快照输出带 `slot` 与 `mountpoint` 的指标；`GET /metrics` 不触发新的文件系统探测。逐个验证路径和字节计数，失败路径输出 `agent_vm_filesystem_up=0` 并省略容量值；不能从来宾 rootfs、数据池用量或虚拟化平台指标推测这些容量。
 
 采用已批准的超额预留部署配置时，`agent_vm_cpu_startup_pressure_threshold_percent` 为 `50`；这是组合启动保护阈值，不是逻辑 CPU 上限，公共指标仍支持其他部署配置。
 

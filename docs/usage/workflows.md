@@ -48,4 +48,4 @@ agent-vm admin drain status
 agent-vm admin reconcile --explain
 ```
 
-管理动作不会替代部署控制器，也不会获得宿主机、PVE 或任意 Incus 运维权限。必要时使用[部署运维指南](troubleshooting.md)定位边界，再进入受保护的部署流程。
+管理动作不会替代部署控制器，也不会获得宿主机、虚拟化平台或任意 Incus 运维权限。必要时使用[部署运维指南](troubleshooting.md)定位边界，再进入受保护的部署流程。
