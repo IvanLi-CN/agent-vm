@@ -2396,8 +2396,20 @@ func vmPageRequest(query url.Values) (int, string, string, vmCursor, bool, error
 			default:
 				return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
 			}
-		} else if cursor.Value == "" {
-			return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+		} else {
+			if cursor.Value == "" {
+				return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+			}
+			switch cursor.Sort {
+			case "cpu", "memory", "disk":
+				if _, parseErr := strconv.ParseInt(cursor.Value, 10, 64); parseErr != nil {
+					return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+				}
+			case "updated_at", "lease_expires_at":
+				if !validSortTime(cursor.Value) {
+					return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
+				}
+			}
 		}
 	}
 	sortKey := query.Get("sort")
@@ -2447,6 +2459,15 @@ func validVMSort(value string) bool {
 	}
 }
 
+func validSortTime(value string) bool {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02 15:04:05Z07:00", "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
+		if _, err := time.Parse(layout, value); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func vmPageValue(limit int, more bool, cursor vmCursor) map[string]any {
 	var next any
 	if more && cursor.TaskID != "" {
@@ -2468,9 +2489,7 @@ func vmCursorForTask(task *state.Task, sortKey, order string) (vmCursor, error) 
 	case "updated_at":
 		cursor.Value = task.UpdatedAt
 	case "lease_expires_at":
-		if task.LeaseExpiresAt == nil {
-			cursor.NullRank = 1
-		} else if _, parseErr := time.Parse(time.RFC3339Nano, *task.LeaseExpiresAt); parseErr != nil {
+		if task.LeaseExpiresAt == nil || !validSortTime(*task.LeaseExpiresAt) {
 			cursor.NullRank = 1
 		} else {
 			cursor.Value = *task.LeaseExpiresAt

@@ -225,6 +225,41 @@ func TestListVMsRejectsCursorWithoutValue(t *testing.T) {
 	}
 }
 
+func TestListVMsRejectsMistypedCursorValues(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", nil)
+	for _, cursor := range []vmCursor{
+		{Sort: "cpu", Order: "asc", Value: "two", TaskID: "task-a"},
+		{Sort: "updated_at", Order: "asc", Value: "not-a-time", TaskID: "task-a"},
+		{Sort: "lease_expires_at", Order: "asc", Value: "not-a-time", TaskID: "task-a"},
+	} {
+		raw, err := json.Marshal(cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := base64.RawURLEncoding.EncodeToString(raw)
+		if status, _ := requestVMPage(t, authority, "/internal/v1/management/vms?sort="+cursor.Sort+"&order=asc&cursor="+encoded); status != http.StatusBadRequest {
+			t.Fatalf("%s cursor status = %d", cursor.Sort, status)
+		}
+	}
+}
+
+func TestListVMsPaginatesNonCanonicalLeaseCursor(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	first := "2026-12-10 01:00:00"
+	second := "2026-12-11T01:00:00+00:00"
+	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", &first)
+	seedVMTableTask(t, store, "task-b", "active", 2, 4096, 20, "2026-12-09T02:00:00+00:00", &second)
+	status, page := requestVMPage(t, authority, "/internal/v1/management/vms?sort=lease_expires_at&order=asc&limit=1")
+	if status != http.StatusOK || len(page.Items) != 1 || page.Items[0].TaskID != "task-a" || page.Page.NextCursor == nil {
+		t.Fatalf("first page status=%d payload=%#v", status, page)
+	}
+	status, page = requestVMPage(t, authority, "/internal/v1/management/vms?sort=lease_expires_at&order=asc&limit=1&cursor="+*page.Page.NextCursor)
+	if status != http.StatusOK || len(page.Items) != 1 || page.Items[0].TaskID != "task-b" {
+		t.Fatalf("second page status=%d payload=%#v", status, page)
+	}
+}
+
 func TestListVMsSortsMissingResourceKeys(t *testing.T) {
 	authority, store, _ := testAuthority(t)
 	seedVMTableTaskWithResources(t, store, "task-a", `{"cpu":2,"memory_mib":4096,"disk_gib":20}`)

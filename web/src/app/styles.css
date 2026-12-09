@@ -361,11 +361,10 @@ svg { flex: none; }
 .split-layout.vm-table-layout { grid-template-columns: minmax(0, 1fr) 384px; }
 .vm-table-panel { overflow: hidden; }
 .vm-table-scroll { max-height: min(62vh, 680px); overflow: auto; }
-.vm-table { width: 100%; min-width: 660px; border-collapse: collapse; table-layout: fixed; }
-.vm-table th:nth-child(1) { width: 25%; }
-.vm-table th:nth-child(2) { width: 11%; }
-.vm-table th:nth-child(3), .vm-table th:nth-child(4), .vm-table th:nth-child(5) { width: 14%; }
-.vm-table th:nth-child(6) { width: 22%; }
+.vm-table { width: 100%; min-width: 720px; border-collapse: collapse; table-layout: fixed; }
+.vm-table th:nth-child(1) { width: 22%; }
+.vm-table th:nth-child(2) { width: 10%; }
+.vm-table th:nth-child(3), .vm-table th:nth-child(4), .vm-table th:nth-child(5), .vm-table th:nth-child(6) { width: 17%; }
 .vm-table th, .vm-table td { padding: 10px 14px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--rule); }
 .vm-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 500; }
 .vm-table tbody tr { cursor: pointer; }
@@ -379,7 +378,7 @@ svg { flex: none; }
 .vm-sort-button:hover, .vm-sort-button.is-active { color: var(--text); }
 .vm-sort-button svg { width: 12px; height: 12px; }
 .vm-usage-cell { display: flex; flex-direction: column; gap: 5px; align-items: flex-end; }
-.vm-usage-values { display: inline-flex; gap: 4px; align-items: baseline; white-space: nowrap; }
+.vm-usage-values { display: inline-flex; flex-wrap: wrap; gap: 0 4px; align-items: baseline; justify-content: flex-end; }
 .vm-usage-values strong { font-weight: 500; }
 .vm-usage-divider { color: var(--muted); }
 .vm-usage-cell.is-unverified .vm-usage-values { color: var(--muted); }
@@ -863,7 +862,8 @@ svg { flex: none; }
 /* Dark theme: structural shadows and backdrops that stay darker than the sheet. */
 html[data-theme="dark"] .dialog-backdrop,
 html[data-theme="dark"] .mobile-menu-backdrop,
-html[data-theme="dark"] .demo-inspector-backdrop {
+html[data-theme="dark"] .demo-inspector-backdrop,
+html[data-theme="dark"] .vm-drawer-backdrop {
   background: rgba(0, 0, 0, .6);
 }
 

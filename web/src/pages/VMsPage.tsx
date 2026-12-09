@@ -80,7 +80,7 @@ function subscribeToViewport(listener: () => void): () => void {
 
 function viewportSnapshot(): ViewportMode {
   if (typeof window === "undefined" || !window.matchMedia) return "wide";
-  if (window.matchMedia("(max-width: 859px)").matches) return "mobile";
+  if (window.matchMedia("(max-width: 860px)").matches) return "mobile";
   if (window.matchMedia("(max-width: 1279px)").matches) return "medium";
   return "wide";
 }
@@ -220,7 +220,7 @@ export function VMsPage() {
   const writeListQuery = useCallback((updates: Record<string, string | null>) => {
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries(updates)) {
-      if (!value || value === "all") url.searchParams.delete(key);
+      if (!value || (key !== "q" && value === "all")) url.searchParams.delete(key);
       else url.searchParams.set(key, value);
     }
     window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
@@ -268,6 +268,7 @@ export function VMsPage() {
   if (viewport === "mobile" && taskId) {
     return <div className="page-stack" data-testid="vms-page">
       <VMDetailPage onBack={closeDetail}>{detailContent}</VMDetailPage>
+      <OperationRecoveryNotice recovery={operationRecovery} />
       {actionDialog}
     </div>;
   }
@@ -285,7 +286,7 @@ export function VMsPage() {
       <div className={viewport === "wide" ? "split-layout vm-table-layout" : "vm-table-layout"}>
         <Panel className="list-panel vm-table-panel">
           <PanelHeader title={t("vms.listTitle")} description={t("vms.count", { count: vmQuery.data.items.length })} action={<Button variant="ghost" icon={<RefreshCw />} onClick={() => void vmQuery.refetch()}>{t("shell.refresh")}</Button>} />
-          <VMPartialBanner partial={vmQuery.data.usage_partial === true} unavailable={vmQuery.data.usage_unavailable === true} />
+          {viewport !== "mobile" ? <VMPartialBanner partial={vmQuery.data.usage_partial === true} unavailable={vmQuery.data.usage_unavailable === true} /> : null}
           {viewport === "mobile"
             ? <VMMobileList vms={vmQuery.data.items} onSelect={openDetail} />
             : <VMTable vms={vmQuery.data.items} selectedId={selected?.task_id ?? null} sort={sort} order={order} locale={locale} now={now} onSort={changeSort} onSelect={openDetail} />}
@@ -293,8 +294,8 @@ export function VMsPage() {
         </Panel>
         {viewport === "wide" ? detailContent : null}
       </div>
-      {viewport === "medium" && taskId ? <VMDetailDrawer onClose={closeDetail}>{detailContent}</VMDetailDrawer> : null}
     </>}
+    {viewport === "medium" && taskId ? <VMDetailDrawer onClose={closeDetail}>{detailContent}</VMDetailDrawer> : null}
     {actionDialog}
   </div>;
 }

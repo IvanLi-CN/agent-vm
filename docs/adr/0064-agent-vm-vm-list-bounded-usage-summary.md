@@ -11,18 +11,18 @@
 ## 决策
 
 1. **列表接口显式请求 usage。** `GET /api/v1/vms` 增加 `include=usage`；不请求时保持现状，不执行任何原生观测，`usage` 缺省或为 `null`。请求时每个 item 增加 `usage` 对象：
-   - `state`：`available`、`unverified`、`stale`、`unavailable`；
-   - `observed_at`、`stale_after_seconds`；
+   - `state`：`available`、`missing`、`failed`、`unverified`、`unavailable`；`stale` 由前端按 `observed_at` 与 `stale_after_seconds` 派生；
+   - `observed_at`、`stale_after_seconds`、`safe_code`；
    - `cpu_usage_percent`、`memory_used_bytes`、`disk_used_bytes`，沿用详情观测的 observed 形状。
    页面增加 `usage_partial`、`usage_unavailable` 标志。
 
 2. **服务端有界 fan-out。** usage summary 最多 8 并发、每 task 2 秒、整页 8 秒；按 `task_id + generation` 在进程内缓存 5 秒。只对 `active` task 发起观测；`cached`、`absent`、`closing`、`deleting` 等状态直接返回 `usage.state="unavailable"` 和稳定 safe code，不调用原生边界。`preparing`/`failed` 是否观测由同一规则决定：没有运行中的工作环境就不观测。客户端取消使用 `observation_canceled`，等待 semaphore 到整页 deadline 使用 `observation_deferred`；两者都不缓存为失败。
 
-3. **部分失败是正常结果。** 单个 VM 观测失败、超时或归属无法验证时，HTTP 仍返回 200；该行 `usage.state` 为 `unverified`/`unavailable`，页面带 `usage_partial=true`。只有列表本身或观测子系统整体不可用时才返回页面级 `usage_unavailable=true`，不把整页变成 503，也不补零。`stale` 仍按已观测但不再新鲜处理，页面文案覆盖“过期或不可用”，不把 stale 描述成从未观测。
+3. **部分失败是正常结果。** 单个 VM 观测失败、超时或归属无法验证时，HTTP 仍返回 200；该行 `usage.state` 为 `failed`/`missing`/`unverified`/`unavailable`，页面带 `usage_partial=true`。只有无 observer，或当前页有 active 行且全部未产生 observed summary 时才返回页面级 `usage_unavailable=true`，不把整页变成 503，也不补零。`stale` 仍按已观测但不再新鲜处理，页面文案覆盖“过期或不可用”，不把 stale 描述成从未观测。
 
 4. **usage 列只展示，不做全局排序。** v1 的服务端排序只覆盖 durable 列：`session_id`、`state`、CPU/内存/磁盘分配、`updated_at`、`lease_expires_at`。usage 列不排序；如果未来需要全局 usage 排序，必须先建立全量 usage 缓存，不能把“仅当前页排序”伪装成全局顺序。
 
-5. **durable 排序不迁移 schema。** `sort`/`order` 使用白名单；资源列用 `json_extract(resources_json, '$.cpu|$.memory_mib|$.disk_gib')`，时间列用 `julianday(...)`，所有排序以 `task_id` 做稳定 tie-breaker；cursor 编码 `(sort_value, null_rank, task_id)`。缺失资源 key 或无法解析的 lease 值按 NULL 排最后，并写入 `null_rank=1`。非法 sort/order/cursor 返回 400；缺 `value` 的 cursor 在进入存储层前被拒绝。
+5. **durable 排序不迁移 schema。** `sort`/`order` 使用白名单；资源列用 `json_extract(resources_json, '$.cpu|$.memory_mib|$.disk_gib')`，时间列用 `julianday(...)`，所有排序以 `task_id` 做稳定 tie-breaker；cursor 编码 `(sort_key, order, sort_value, null_rank, task_id)`。缺失资源 key 或无法解析的 lease 值按 NULL 排最后；lease cursor 的 null 判定使用 `julianday`，与 SQLite 排序一致。非法 sort/order/cursor 返回 400；缺 `value` 的 cursor 在进入存储层前被拒绝。
 
 6. **详情观测端点不变。** `GET /api/v1/vms/{task_id}/observation` 继续返回完整指标；列表 summary 只是它的有界子集，不新增历史、趋势或准入依据。CPU 百分比仍由服务端两次采样计算，首次采样保持 `unverified`。
 
@@ -38,4 +38,4 @@
 
 ## 验证
 
-Go 测试覆盖：`include=usage` 的有无、8 路并发上限、单行 2 秒超时、按 `task_id+generation` 的 5 秒缓存、只观测 active task、单行失败、取消请求不缓存、无 observer 时的 `usage_unavailable`、`usage_partial` 与不补零；durable 排序的白名单、`json_extract`/`julianday`、缺失资源 key 与不可解析 lease 的 NULL 分页、`(sort_value, null_rank, task_id)` cursor、缺 value cursor 的 400。整页 8 秒预算由请求 context 实现；单测覆盖单行 2 秒，未单独计时整页 deadline。Web 测试覆盖：按分配排序与 `aria-sort`、使用 / 分配显示且不伪造零值、partial banner、中视口 drawer 与 action dialog Escape、移动端 listitem 与详情返回、非法 URL filter 归一化。Storybook 覆盖默认、按内存排序、中视口 drawer 和移动端详情；Playwright 执行新 story 的交互与表格 axe 检查；`ui-visual-evidence` 覆盖 1440/1024/390 与宽视口明暗主题。管理 API examples 同步增加 `usage`、`usage_partial`、`usage_unavailable` 与 `sort`/`order`。
+Go 测试覆盖：`include=usage` 的有无、8 路并发上限、单行 2 秒超时、按 `task_id+generation` 的 5 秒缓存、只观测 active task、单行失败、取消请求不缓存、无 observer 时的 `usage_unavailable`、`usage_partial` 与不补零；durable 排序的白名单、`json_extract`/`julianday`、缺失资源 key 与不可解析 lease 的 NULL 分页、非规范 lease cursor 翻页、`(sort_key, order, sort_value, null_rank, task_id)` cursor、缺 value 与错误类型 cursor 的 400。整页 8 秒预算由请求 context 实现；单测覆盖单行 2 秒，未单独计时整页 deadline。Web 测试覆盖：按分配排序与 `aria-sort`、使用 / 分配显示且不伪造零值、partial banner、中视口 drawer 与 action dialog Escape、移动端 listitem 与详情返回、非法 URL filter 归一化、`q=all` 保留。Storybook 覆盖默认、按内存排序、中视口 drawer 和移动端详情；Playwright 执行新 story 的交互与表格 axe 检查；`ui-visual-evidence` 覆盖 1440/1024/390 与宽视口明暗主题。管理 API contract 与 examples 同步增加 `usage`、`usage_partial`、`usage_unavailable`；`sort`/`order` 与 cursor 语义由 OpenAPI 维护。

@@ -11,10 +11,8 @@ export default defineConfig({
   resolve: { alias: { "@": `${webRoot}/src` } },
   test: {
     environment: "jsdom",
-    // Pages are lazy-loaded; parallel workers can race the first dynamic import.
-    // Keep file execution serial and reuse the vmThreads context.
+    // Each test file gets a fresh VM context; the suite still runs in parallel.
     pool: "vmThreads",
-    fileParallelism: false,
     testTimeout: 15_000,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}", "src/**/*.contract.ts"],

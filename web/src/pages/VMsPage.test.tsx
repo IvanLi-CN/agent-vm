@@ -12,7 +12,7 @@ function renderPage() {
 
 function stubViewport(mode: "medium" | "mobile") {
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
-    matches: mode === "mobile" ? query.includes("859") : query.includes("1279"),
+    matches: mode === "mobile" ? query.includes("860") : query.includes("1279"),
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -64,6 +64,7 @@ describe("VM table", () => {
     renderPage();
     expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText(/部分 VM 使用量|Some VM usage/i)).not.toBeInTheDocument();
     const list = await screen.findByRole("list", { name: /已有会话 VM|Existing session VMs/i });
     expect(within(list).getAllByRole("listitem")).toHaveLength(5);
     await user.click(await screen.findByRole("button", { name: /task aurora 02/i }));
@@ -82,6 +83,16 @@ describe("VM table", () => {
     expect(screen.getByRole("combobox", { name: /租约|Lease/i })).toHaveTextContent(/全部租约|All leases/i);
     expect(screen.getByRole("combobox", { name: /保留|Hold/i })).toHaveTextContent(/全部保留|All holds/i);
     expect((screen.getByRole("textbox", { name: /按 task ID|Search task ID/i }) as HTMLInputElement).value).toHaveLength(200);
+  });
+
+  it("keeps a literal all search term", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderPage();
+    const input = await screen.findByRole("textbox", { name: /按 task ID|Search task ID/i });
+    await user.type(input, "all");
+    await waitFor(() => expect(input).toHaveValue("all"));
+    expect(window.location.search).toContain("q=all");
   });
 
   it("keeps the medium drawer open while an action dialog handles Escape", async () => {
