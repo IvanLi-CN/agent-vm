@@ -281,7 +281,11 @@ func (s *Service) reconcileMaintenancePageWithCursor(ctx context.Context, afterT
 	}
 	cancelTerminal()
 	if firstErr != nil && !morePending && protocol.AsError(firstErr).Code == "operation_unverified" {
-		remaining, _, remainingErr := s.Store.PendingOperationsPageAfter(ctx, "", "", 1)
+		// The page context may be spent; a canceled query would look like a
+		// non-empty journal and keep the failed round. Bound a fresh read.
+		remainingCtx, cancelRemaining := context.WithTimeout(context.WithoutCancel(ctx), maintenanceBudget)
+		remaining, _, remainingErr := s.Store.PendingOperationsPageAfter(remainingCtx, "", "", 1)
+		cancelRemaining()
 		if remainingErr == nil && len(remaining) == 0 {
 			firstErr = nil
 		}

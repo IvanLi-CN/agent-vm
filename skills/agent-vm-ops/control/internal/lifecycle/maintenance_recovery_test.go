@@ -24,19 +24,19 @@ func TestMaintenanceTerminalizesDeadWorkerPendingOperation(t *testing.T) {
 		{
 			name: "finished",
 			worker: func(now time.Time) map[string]any {
-				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}
+				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}
 			},
 		},
 		{
 			name: "exited with observation",
 			worker: func(now time.Time) map[string]any {
-				return map[string]any{"state": "exited", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "observed_at": nowString(now)}
+				return map[string]any{"state": "exited", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "observed_at": nowString(time.Now().Add(-time.Minute))}
 			},
 		},
 		{
 			name: "quiescence unproven",
 			worker: func(now time.Time) map[string]any {
-				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}
+				return map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}
 			},
 			quiescenceErr: fmt.Errorf("native work remains"),
 			wantPending:   true,
@@ -152,7 +152,7 @@ func TestMaintenanceKeepsTaskPageFailureWhenPendingRowResolves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RecordOperation(ctx, operationID, "port-remove", &active.SessionID, &active.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}}); err != nil {
+	if err := store.RecordOperation(ctx, operationID, "port-remove", &active.SessionID, &active.Generation, map[string]any{"outcome": "pending", "_request": map[string]any(request), "_request_digest": digest, "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}}); err != nil {
 		t.Fatal(err)
 	}
 	guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{stopErr: fmt.Errorf("stop failed")}, tasks: map[string]state.Task{active.InstanceName: active, closing.InstanceName: closing}}}
@@ -206,7 +206,7 @@ func TestMaintenanceKeepsDeterministicMaintenanceRowsPending(t *testing.T) {
 				t.Fatal(err)
 			}
 			operationID := testCase.operationID(task.SessionID, task.Generation)
-			if err := store.RecordOperation(ctx, operationID, testCase.action, &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(now)}}); err != nil {
+			if err := store.RecordOperation(ctx, operationID, testCase.action, &task.SessionID, &task.Generation, map[string]any{"outcome": "pending", "worker": map[string]any{"state": "finished", "pid": int64(1 << 30), "process_group": int64(1 << 30), "start_time": "1", "finished_at": nowString(time.Now().Add(-time.Minute))}}); err != nil {
 				t.Fatal(err)
 			}
 			guest := &quiescentScopedGuest{scopedGuest: &scopedGuest{startupGuest: &startupGuest{}, tasks: map[string]state.Task{task.InstanceName: task}}}
