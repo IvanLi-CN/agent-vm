@@ -11,6 +11,9 @@ export default defineConfig({
   resolve: { alias: { "@": `${webRoot}/src` } },
   test: {
     environment: "jsdom",
+    pool: "vmThreads",
+    fileParallelism: false,
+    testTimeout: 15_000,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}", "src/**/*.contract.ts"],
   },

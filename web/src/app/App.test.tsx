@@ -40,7 +40,7 @@ describe("management console workflow", () => {
     renderApp();
     expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "task example 01" })).toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: /task aurora 02/i }));
+    await user.click(screen.getByRole("row", { name: /task aurora 02/i }));
     expect(screen.getByText("task_aurora_02")).toBeInTheDocument();
     expect(screen.getAllByText("session_aurora_02")).toHaveLength(2);
   });
@@ -50,7 +50,7 @@ describe("management console workflow", () => {
     window.history.replaceState({}, "", "/vms");
     renderApp();
     expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
-    await user.click(await screen.findByRole("option", { name: /task aurora 02/i }));
+    await user.click(await screen.findByRole("row", { name: /task aurora 02/i }));
     expect(screen.getAllByText(/保留中|Held/i).length).toBeGreaterThan(0);
     expect(screen.getByText("Awaiting owner review of the migration result")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: /动作|Actions/i }));
@@ -119,7 +119,7 @@ describe("management console workflow", () => {
     expect(await screen.findByRole("tab", { name: /基础信息|Basics/i })).toHaveAttribute("aria-selected", "true");
     await user.click(screen.getByRole("tab", { name: /性能指标|Metrics/i }));
     expect(await screen.findByText("37.5%")).toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: /task aurora 02/i }));
+    await user.click(screen.getByRole("row", { name: /task aurora 02/i }));
     expect(await screen.findByRole("tab", { name: /基础信息|Basics/i })).toHaveAttribute("aria-selected", "true");
     await user.click(screen.getByRole("tab", { name: /性能指标|Metrics/i }));
     expect(await screen.findByText(/采样中|Sampling/i)).toBeInTheDocument();
@@ -130,7 +130,7 @@ describe("management console workflow", () => {
     window.history.replaceState({}, "", "/vms");
     renderApp();
     expect(await screen.findByTestId("vms-page")).toBeInTheDocument();
-    await user.click(await screen.findByRole("option", { name: /task delta 04/i }));
+    await user.click(await screen.findByRole("row", { name: /task delta 04/i }));
     await user.click(screen.getByRole("tab", { name: /性能指标|Metrics/i }));
     expect(await screen.findByText(/无法读取原生状态|Native status could not be read/i)).toBeInTheDocument();
   });
@@ -145,9 +145,9 @@ describe("management console workflow", () => {
     await user.keyboard("{Enter}");
     await user.keyboard("{ArrowDown}");
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
-    expect(screen.getByRole("option", { name: /task aurora 02/i })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: /task example 01/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(2));
+    expect(screen.getByRole("row", { name: /task aurora 02/i })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /task example 01/i })).not.toBeInTheDocument();
   });
 
   it("serializes maintenance and Token confirmation dialogs", async () => {

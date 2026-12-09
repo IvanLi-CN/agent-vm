@@ -21,7 +21,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Overview: Story = { render: () => <StoryFrame page="overview"><OverviewPage /></StoryFrame> };
-export const VMInspection: Story = { render: () => <StoryFrame page="vms"><VMsPage /></StoryFrame>, play: async ({ canvasElement }) => { const canvas = within(canvasElement); expect(await canvas.findByTestId("vms-page")).toBeInTheDocument(); await userEvent.click(await canvas.findByRole("option", { name: /task aurora 02/i })); expect(canvas.getByText("session_aurora_02")).toBeInTheDocument(); } };
+export const VMInspection: Story = { render: () => <StoryFrame page="vms"><VMsPage /></StoryFrame>, play: async ({ canvasElement }) => { const canvas = within(canvasElement); expect(await canvas.findByTestId("vms-page")).toBeInTheDocument(); await userEvent.click(await canvas.findByRole("row", { name: /task aurora 02/i })); expect(canvas.getByText("session_aurora_02")).toBeInTheDocument(); } };
 export const ImageImport: Story = { render: () => <StoryFrame page="images"><ImagesPage /></StoryFrame> };
 export const OperationsAudit: Story = { render: () => <StoryFrame page="operations"><OperationsPage /></StoryFrame> };
 export const SystemMaintenance: Story = { render: () => <StoryFrame page="system"><SystemPage /></StoryFrame> };

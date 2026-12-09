@@ -190,6 +190,10 @@ type TaskPageFilter struct {
 	Hold             string
 	LeaseNow         string
 	AfterTaskID      string
+	Sort             string
+	Order            string
+	AfterSortValue   string
+	AfterNullRank    int
 	Limit            int
 }
 
@@ -874,15 +878,43 @@ func (s *Store) ListTasksPage(ctx context.Context, filter TaskPageFilter) ([]Tas
 			conditions = append(conditions, "NOT EXISTS (SELECT 1 FROM task_holds h WHERE h.task_id = tasks.task_id)")
 		}
 	}
+	sortKey := filter.Sort
+	if sortKey == "" {
+		sortKey = "task_id"
+	}
+	order := strings.ToLower(filter.Order)
+	if order == "" {
+		order = "asc"
+	}
+	if order != "asc" && order != "desc" {
+		return nil, false, fmt.Errorf("invalid task sort order")
+	}
+	sortExpr, sortKind, sortOK := taskSortExpression(sortKey)
+	if !sortOK {
+		return nil, false, fmt.Errorf("invalid task sort key")
+	}
 	if filter.AfterTaskID != "" {
-		conditions = append(conditions, "task_id > ?")
-		args = append(args, filter.AfterTaskID)
+		if sortKey == "task_id" {
+			comparison := ">"
+			if order == "desc" {
+				comparison = "<"
+			}
+			conditions = append(conditions, "task_id "+comparison+" ?")
+			args = append(args, filter.AfterTaskID)
+		} else {
+			condition, cursorArgs, cursorErr := taskPageCursorCondition(sortExpr, sortKind, order, filter.AfterSortValue, filter.AfterNullRank, filter.AfterTaskID)
+			if cursorErr != nil {
+				return nil, false, cursorErr
+			}
+			conditions = append(conditions, condition)
+			args = append(args, cursorArgs...)
+		}
 	}
 	query := `SELECT task_id, session_id, generation, state, instance_name, vm_ip, ssh_host_port, lease_expires_at, inactive_since, cleanup_after, created_at, updated_at, last_error, image_fingerprint, resources_json, reservation_bytes, previous_generation, resource_reservation_json FROM tasks`
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
-	query += " ORDER BY task_id LIMIT ?"
+	query += " ORDER BY " + taskPageOrderBy(sortKey, sortExpr, sortKind, order) + " LIMIT ?"
 	args = append(args, limit+1)
 	values := make([]Task, 0, limit)
 	err := s.withRead(ctx, func(conn *sql.Conn) error {
@@ -916,6 +948,88 @@ func (s *Store) ListTasksPage(ctx context.Context, filter TaskPageFilter) ([]Tas
 }
 
 type scanner interface{ Scan(...any) error }
+
+type taskSortKind int
+
+const (
+	taskSortString taskSortKind = iota
+	taskSortTimestamp
+	taskSortNumber
+	taskSortLease
+)
+
+func taskSortExpression(key string) (string, taskSortKind, bool) {
+	switch key {
+	case "task_id":
+		return "task_id", taskSortString, true
+	case "session_id":
+		return "session_id", taskSortString, true
+	case "state":
+		return "state", taskSortString, true
+	case "updated_at":
+		return "julianday(updated_at)", taskSortTimestamp, true
+	case "lease_expires_at":
+		return "julianday(lease_expires_at)", taskSortLease, true
+	case "cpu":
+		return "json_extract(resources_json, '$.cpu')", taskSortNumber, true
+	case "memory":
+		return "json_extract(resources_json, '$.memory_mib')", taskSortNumber, true
+	case "disk":
+		return "json_extract(resources_json, '$.disk_gib')", taskSortNumber, true
+	default:
+		return "", 0, false
+	}
+}
+
+func taskPageOrderBy(key, expression string, kind taskSortKind, order string) string {
+	direction := "ASC"
+	if order == "desc" {
+		direction = "DESC"
+	}
+	if key == "task_id" {
+		return "task_id " + direction
+	}
+	if kind == taskSortLease {
+		return "CASE WHEN lease_expires_at IS NULL THEN 1 ELSE 0 END ASC, " + expression + " " + direction + ", task_id " + direction
+	}
+	return expression + " " + direction + ", task_id " + direction
+}
+
+func taskPageCursorCondition(expression string, kind taskSortKind, order, value string, nullRank int, taskID string) (string, []any, error) {
+	comparison := ">"
+	if order == "desc" {
+		comparison = "<"
+	}
+	switch kind {
+	case taskSortString:
+		if value == "" {
+			return "", nil, fmt.Errorf("cursor sort value is required")
+		}
+		return fmt.Sprintf("(%s %s ? OR (%s = ? AND task_id %s ?))", expression, comparison, expression, comparison), []any{value, value, taskID}, nil
+	case taskSortTimestamp:
+		if value == "" {
+			return "", nil, fmt.Errorf("cursor sort value is required")
+		}
+		return fmt.Sprintf("(%s %s julianday(?) OR (%s = julianday(?) AND task_id %s ?))", expression, comparison, expression, comparison), []any{value, value, taskID}, nil
+	case taskSortNumber:
+		parsed, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return "", nil, fmt.Errorf("cursor sort value is invalid")
+		}
+		return fmt.Sprintf("(%s %s ? OR (%s = ? AND task_id %s ?))", expression, comparison, expression, comparison), []any{parsed, parsed, taskID}, nil
+	case taskSortLease:
+		nullRankExpression := "CASE WHEN lease_expires_at IS NULL THEN 1 ELSE 0 END"
+		if nullRank == 1 {
+			return fmt.Sprintf("(%s = 1 AND task_id %s ?)", nullRankExpression, comparison), []any{taskID}, nil
+		}
+		if value == "" {
+			return "", nil, fmt.Errorf("cursor sort value is required")
+		}
+		return fmt.Sprintf("(%s = 1 OR (%s = 0 AND (%s %s julianday(?) OR (%s = julianday(?) AND task_id %s ?))))", nullRankExpression, nullRankExpression, expression, comparison, expression, comparison), []any{value, value, taskID}, nil
+	default:
+		return "", nil, fmt.Errorf("invalid task sort kind")
+	}
+}
 
 func scanTask(row scanner) (*Task, error) {
 	var value Task

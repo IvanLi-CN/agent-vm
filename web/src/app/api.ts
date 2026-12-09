@@ -1,5 +1,5 @@
 import { emptyReferences, mockState, observationForVM } from "./mockData";
-import type { ActionPreview, AgentToken, AuditEvent, ImageImportRequest, ManagedImage, ManagedVM, ManagementSession, Operation, Overview, PublicStatus, SystemStatus, TokenCreateResult, TokenPage, TokenRevokePreview, TokenScope, VMObservation } from "./types";
+import type { ActionPreview, AgentToken, AuditEvent, ImageImportRequest, ManagedImage, ManagedVM, ManagementSession, Operation, Overview, PublicStatus, SystemStatus, TokenCreateResult, TokenPage, TokenRevokePreview, TokenScope, VMObservation, VMPage, VMSortKey, VMSortOrder, VMUsage } from "./types";
 import { optionalAuditReason } from "./validation";
 import { demoForcedOutcome, demoMutationError, emitDemoChange, getMockState, isDemoRuntime } from "../demo/runtime";
 
@@ -217,7 +217,7 @@ export async function getPublicStatus(): Promise<PublicStatus> {
   });
 }
 
-export async function listVMs(filters: { q?: string; state?: string; leaseState?: string; hold?: string; cursor?: string } = {}): Promise<{ items: ManagedVM[]; page: { limit: number; next_cursor: string | null } }> {
+export async function listVMs(filters: { q?: string; state?: string; leaseState?: string; hold?: string; cursor?: string; sort?: VMSortKey; order?: VMSortOrder; includeUsage?: boolean } = {}): Promise<VMPage> {
   if (useRealApi) {
     const search = new URLSearchParams({ limit: "25" });
     if (filters.q) search.set("q", filters.q);
@@ -225,12 +225,70 @@ export async function listVMs(filters: { q?: string; state?: string; leaseState?
     if (filters.leaseState && filters.leaseState !== "all") search.set("lease_state", filters.leaseState);
     if (filters.hold && filters.hold !== "all") search.set("hold", filters.hold);
     if (filters.cursor) search.set("cursor", filters.cursor);
-    return realRequest(`/vms?${search.toString()}`);
+    if (filters.sort) search.set("sort", filters.sort);
+    if (filters.order) search.set("order", filters.order);
+    if (filters.includeUsage) search.set("include", "usage");
+    return realRequest<VMPage>(`/vms?${search.toString()}`);
   }
   const normalized = filters.q?.toLowerCase() ?? "";
   const state = mockStateForRequest();
-  const items = state.vms.filter((vm) => (!normalized || `${vm.task_id} ${vm.session_id}`.toLowerCase().includes(normalized)) && (!filters.state || filters.state === "all" || vm.state === filters.state) && (!filters.leaseState || filters.leaseState === "all" || vm.lease.state === filters.leaseState) && (!filters.hold || filters.hold === "all" || (filters.hold === "held") === Boolean(vm.pinned)));
-  return delay({ items, page: { limit: 25, next_cursor: null } });
+  const filtered = state.vms.filter((vm) => (!normalized || `${vm.task_id} ${vm.session_id}`.toLowerCase().includes(normalized)) && (!filters.state || filters.state === "all" || vm.state === filters.state) && (!filters.leaseState || filters.leaseState === "all" || vm.lease.state === filters.leaseState) && (!filters.hold || filters.hold === "all" || (filters.hold === "held") === Boolean(vm.pinned)));
+  const sort = filters.sort ?? "updated_at";
+  const order = filters.order ?? "desc";
+  const items = [...filtered].sort((left, right) => compareMockVMs(left, right, sort, order));
+  let usagePartial = false;
+  const withUsage = filters.includeUsage ? items.map((vm) => {
+    const usage = mockVMUsage(vm);
+    if (vm.state === "active" && usage.state !== "available") usagePartial = true;
+    return { ...vm, usage };
+  }) : items;
+  return delay({ items: withUsage, page: { limit: 25, next_cursor: null }, usage_partial: filters.includeUsage ? usagePartial : undefined, usage_unavailable: filters.includeUsage ? false : undefined });
+}
+
+function compareMockVMs(left: ManagedVM, right: ManagedVM, sort: VMSortKey, order: VMSortOrder): number {
+  const direction = order === "desc" ? -1 : 1;
+  const leftValue = mockVMSortValue(left, sort);
+  const rightValue = mockVMSortValue(right, sort);
+  if (leftValue === null && rightValue !== null) return 1;
+  if (rightValue === null && leftValue !== null) return -1;
+  if (typeof leftValue === "number" && typeof rightValue === "number" && leftValue !== rightValue) return leftValue < rightValue ? -direction : direction;
+  if (typeof leftValue === "string" && typeof rightValue === "string" && leftValue !== rightValue) return leftValue < rightValue ? -direction : direction;
+  if (left.task_id === right.task_id) return 0;
+  return left.task_id < right.task_id ? -direction : direction;
+}
+
+function mockVMSortValue(vm: ManagedVM, sort: VMSortKey): number | string | null {
+  switch (sort) {
+    case "updated_at": return vm.updated_at;
+    case "session_id": return vm.session_id;
+    case "state": return vm.state;
+    case "lease_expires_at": return vm.lease.expires_at;
+    case "cpu": return vm.resources.cpu_vcpu;
+    case "memory": return vm.resources.memory_bytes === null ? null : Number(vm.resources.memory_bytes);
+    case "disk": return vm.resources.disk_bytes === null ? null : Number(vm.resources.disk_bytes);
+    default: return vm.task_id;
+  }
+}
+
+function mockVMUsage(vm: ManagedVM): VMUsage {
+  if (vm.state !== "active") {
+    return {
+      state: "unavailable", observed_at: null, stale_after_seconds: 30, safe_code: "not_active",
+      cpu_usage_percent: { state: "unverified", value: null, observed_at: null },
+      memory_used_bytes: { state: "unverified", value_bytes: null, observed_at: null },
+      disk_used_bytes: { state: "unverified", value_bytes: null, observed_at: null },
+    };
+  }
+  const observation = observationForVM(vm);
+  return {
+    state: observation.observation_state,
+    observed_at: observation.observed_at,
+    stale_after_seconds: observation.stale_after_seconds,
+    safe_code: observation.safe_code,
+    cpu_usage_percent: observation.metrics.cpu_usage_percent,
+    memory_used_bytes: observation.metrics.memory_used_bytes,
+    disk_used_bytes: observation.metrics.disk_used_bytes,
+  };
 }
 
 export async function getVMObservation(taskId: string): Promise<VMObservation> {

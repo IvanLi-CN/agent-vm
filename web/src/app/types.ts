@@ -56,6 +56,8 @@ export type ObservationState = "available" | "stale" | "missing" | "failed" | "u
 export type PublicServiceState = "available" | "degraded" | "unknown";
 export type VMState = "preparing" | "active" | "cached" | "closing" | "deleting" | "failed" | "absent";
 export type LeaseState = "effective" | "expired" | "absent" | "unknown" | "pinned";
+export type VMSortKey = "updated_at" | "session_id" | "state" | "cpu" | "memory" | "disk" | "lease_expires_at";
+export type VMSortOrder = "asc" | "desc";
 
 export interface PublicStatus {
   state: PublicServiceState;
@@ -123,6 +125,7 @@ export interface ManagedVM {
   guest_availability: "ready" | "unavailable" | "unknown";
   image: { fingerprint: string; version_label: string | null };
   resources: { cpu_vcpu: number | null; memory_bytes: string | null; disk_bytes: string | null };
+  usage?: VMUsage | null;
   lease: { state: LeaseState; expires_at: string | null };
   pinned: { pinned_at: string; reason: string } | null;
   port_mappings: Array<{ name: string; protocol: "tcp" | "udp"; host_port: number; guest_port: number }>;
@@ -143,6 +146,23 @@ export interface VMObservedBytes {
   state: ObservationState;
   value_bytes: string | null;
   observed_at: string | null;
+}
+
+export interface VMUsage {
+  state: ObservationState | "unavailable";
+  observed_at: string | null;
+  stale_after_seconds: number;
+  safe_code: string | null;
+  cpu_usage_percent: VMObservedNumber;
+  memory_used_bytes: VMObservedBytes;
+  disk_used_bytes: VMObservedBytes;
+}
+
+export interface VMPage {
+  items: ManagedVM[];
+  page: { limit: number; next_cursor: string | null };
+  usage_partial?: boolean;
+  usage_unavailable?: boolean;
 }
 
 export interface VMObservation {
