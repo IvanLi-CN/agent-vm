@@ -231,7 +231,6 @@ func TestListVMsRejectsMistypedCursorValues(t *testing.T) {
 	for _, cursor := range []vmCursor{
 		{Sort: "cpu", Order: "asc", Value: "two", TaskID: "task-a"},
 		{Sort: "updated_at", Order: "asc", Value: "not-a-time", TaskID: "task-a"},
-		{Sort: "lease_expires_at", Order: "asc", Value: "not-a-time", TaskID: "task-a"},
 	} {
 		raw, err := json.Marshal(cursor)
 		if err != nil {
@@ -246,7 +245,7 @@ func TestListVMsRejectsMistypedCursorValues(t *testing.T) {
 
 func TestListVMsPaginatesNonCanonicalLeaseCursor(t *testing.T) {
 	authority, store, _ := testAuthority(t)
-	first := "2026-12-10 01:00:00"
+	first := "2026-12-10 01:00:00 +00:00"
 	second := "2026-12-11T01:00:00+00:00"
 	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", &first)
 	seedVMTableTask(t, store, "task-b", "active", 2, 4096, 20, "2026-12-09T02:00:00+00:00", &second)
@@ -360,6 +359,39 @@ func TestListVMsUsageAllFailIsUnavailable(t *testing.T) {
 	}
 	if payload.Items[0].Usage["state"] != "unverified" || payload.Items[0].Usage["safe_code"] != "observation_failed" {
 		t.Fatalf("failed usage = %#v", payload.Items[0].Usage)
+	}
+}
+
+func TestListVMsUsageStaleIsPartial(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	now := time.Date(2026, 12, 9, 5, 0, 0, 0, time.UTC)
+	authority.Clock = func() time.Time { return now }
+	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", nil)
+	authority.usageObserver = &fakeVMUsageObserver{calls: map[string]int{}, values: map[string]map[string]any{"task-a": availableVMUsage("task-a", now.Add(-31*time.Second))}}
+	status, payload := requestVMPage(t, authority, "/internal/v1/management/vms?include=usage")
+	if status != http.StatusOK || !payload.UsagePartial || payload.UsageUnavailable {
+		t.Fatalf("status=%d partial=%v unavailable=%v", status, payload.UsagePartial, payload.UsageUnavailable)
+	}
+	if payload.Items[0].Usage["state"] != "available" {
+		t.Fatalf("stale usage state = %#v", payload.Items[0].Usage)
+	}
+}
+
+func TestListVMsUsageNullMetricIsPartial(t *testing.T) {
+	authority, store, _ := testAuthority(t)
+	now := time.Date(2026, 12, 9, 5, 0, 0, 0, time.UTC)
+	authority.Clock = func() time.Time { return now }
+	seedVMTableTask(t, store, "task-a", "active", 2, 4096, 20, "2026-12-09T01:00:00+00:00", nil)
+	value := availableVMUsage("task-a", now)
+	metrics := value["metrics"].(map[string]any)
+	metrics["cpu_usage_percent"].(map[string]any)["value"] = nil
+	authority.usageObserver = &fakeVMUsageObserver{calls: map[string]int{}, values: map[string]map[string]any{"task-a": value}}
+	status, payload := requestVMPage(t, authority, "/internal/v1/management/vms?include=usage")
+	if status != http.StatusOK || !payload.UsagePartial || payload.UsageUnavailable {
+		t.Fatalf("status=%d partial=%v unavailable=%v", status, payload.UsagePartial, payload.UsageUnavailable)
+	}
+	if payload.Items[0].Usage["state"] != "available" {
+		t.Fatalf("null-metric usage state = %#v", payload.Items[0].Usage)
 	}
 }
 

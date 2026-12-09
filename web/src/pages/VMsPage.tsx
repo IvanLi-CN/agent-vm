@@ -16,7 +16,7 @@ import { DefinitionList, PageIntro, QueryError } from "../components/PagePrimiti
 type VMTab = "detail" | "metrics" | "actions";
 type ViewportMode = "wide" | "medium" | "mobile";
 
-const VM_SORT_KEYS: VMSortKey[] = ["updated_at", "session_id", "state", "cpu", "memory", "disk", "lease_expires_at"];
+const VM_SORT_KEYS: VMSortKey[] = ["task_id", "updated_at", "session_id", "state", "cpu", "memory", "disk", "lease_expires_at"];
 const VM_STATE_FILTERS = ["all", "active", "cached", "failed", "preparing"] as const;
 const VM_LEASE_FILTERS = ["all", "effective", "expired", "absent", "unknown"] as const;
 const VM_HOLD_FILTERS = ["all", "held", "unheld"] as const;
@@ -81,7 +81,7 @@ function subscribeToViewport(listener: () => void): () => void {
 function viewportSnapshot(): ViewportMode {
   if (typeof window === "undefined" || !window.matchMedia) return "wide";
   if (window.matchMedia("(max-width: 860px)").matches) return "mobile";
-  if (window.matchMedia("(max-width: 1279px)").matches) return "medium";
+  if (window.matchMedia("(max-width: 1439px)").matches) return "medium";
   return "wide";
 }
 
@@ -163,10 +163,21 @@ export function VMsPage() {
   const detailLoading = Boolean(taskId) && !selected && (vmQuery.isPending || selectedQuery.isPending);
   const detailError = Boolean(taskId) && !selected && (selectedQuery.isError || (vmQuery.isError && !vmQuery.data));
 
+  const previousSelectedTaskId = useRef(selected?.task_id);
+  useEffect(() => {
+    const nextTaskId = selected?.task_id;
+    if (previousSelectedTaskId.current === nextTaskId) return;
+    previousSelectedTaskId.current = nextTaskId;
+    if (!action) return;
+    setAction(null);
+    setPreview(null);
+    setOperationId(null, false);
+  }, [selected?.task_id]);
+
   const showError = (error: unknown) => setActionError(error instanceof ManagementRequestError ? t(`errors.${error.code}`, { defaultValue: t("errors.generic") }) : t("errors.generic"));
   const submitMutation = useMutation({
     mutationFn: ({ reason }: { reason: string }) => submitVMAction(selected?.task_id ?? "", action ?? "restart", reason, preview!, selected?.generation ?? "", parameters, operationId ?? undefined),
-    onSuccess: (operation) => { setAction(null); setPreview(null); if (operation.status === "succeeded" || operation.status === "failed") setOperationId(null); else { operationRecovery.persist(); operationRecovery.block(operation); } setActionError(null); void queryClient.invalidateQueries({ queryKey: ["operations"] }); void queryClient.invalidateQueries({ queryKey: ["vms"] }); },
+    onSuccess: (operation) => { setAction(null); setPreview(null); if (operation.status === "succeeded" || operation.status === "failed") setOperationId(null); else { operationRecovery.persist(); operationRecovery.block(operation); } setActionError(null); void queryClient.invalidateQueries({ queryKey: ["operations"] }); void queryClient.invalidateQueries({ queryKey: ["vms"] }); void queryClient.invalidateQueries({ queryKey: ["vm"] }); },
     onError: (error) => {
       if (error instanceof ManagementRequestError && !error.retryable) setOperationId(null);
       else { operationRecovery.persist(); operationRecovery.block(); }
@@ -311,7 +322,7 @@ function VMTable({ vms, selectedId, sort, order, locale, now, onSort, onSelect }
   if (!vms.length) return <EmptyState title={t("vms.noResults")} description={t("vms.detailEmpty")} />;
   return <div className="vm-table-scroll"><table className="vm-table" aria-label={t("vms.tableLabel")}>
     <thead><tr>
-      <VMSortHeader label={t("vms.columnVM")} sortKey="session_id" sort={sort} order={order} onSort={onSort} />
+      <VMSortHeader label={t("vms.columnVM")} sortKey="task_id" sort={sort} order={order} onSort={onSort} />
       <VMSortHeader label={t("vms.columnState")} sortKey="state" sort={sort} order={order} onSort={onSort} />
       <VMSortHeader label={t("vms.columnCPU")} sortKey="cpu" sort={sort} order={order} onSort={onSort} />
       <VMSortHeader label={t("vms.columnMemory")} sortKey="memory" sort={sort} order={order} onSort={onSort} />
@@ -343,7 +354,8 @@ function VMUsageCell({ kind, usage, allocation, locale, now }: { kind: "cpu" | "
   const { t } = useTranslation();
   const metric = kind === "cpu" ? usage?.cpu_usage_percent : kind === "memory" ? usage?.memory_used_bytes : usage?.disk_used_bytes;
   const stale = usage ? observationIsStale(usage.observed_at, usage.stale_after_seconds, now) : false;
-  const missing = !usage || usage.state !== "available" || !metric || metric.state !== "available" || stale;
+  const valueMissing = !metric || (kind === "cpu" ? ("value" in metric && metric.value === null) : ("value_bytes" in metric && metric.value_bytes === null));
+  const missing = !usage || usage.state !== "available" || !metric || metric.state !== "available" || stale || valueMissing;
   const allocationText = kind === "cpu"
     ? (typeof allocation === "number" ? `${formatNumber(allocation, locale, 0)} vCPU` : "—")
     : formatBytes(typeof allocation === "string" ? allocation : null, locale);
@@ -359,7 +371,8 @@ function VMUsageCell({ kind, usage, allocation, locale, now }: { kind: "cpu" | "
     }
   }
   const title = stale ? t("vms.usageStale") : missing ? (usage?.safe_code ? t(`vms.observation.${usage.safe_code}`, { defaultValue: t("vms.usageUnknown") }) : t("vms.usageUnknown")) : undefined;
-  return <div className={`vm-usage-cell ${missing ? "is-unverified" : ""}`} title={title}><span className="vm-usage-values"><strong>{usedText}</strong><span className="vm-usage-divider">/</span><span>{allocationText}</span></span>{progress !== undefined ? <ProgressBar value={progress} /> : null}</div>;
+  const metricLabel = kind === "cpu" ? t("vms.columnCPU") : kind === "memory" ? t("vms.columnMemory") : t("vms.columnDisk");
+  return <div className={`vm-usage-cell ${missing ? "is-unverified" : ""}`} title={title}><span className="vm-usage-values"><strong>{usedText}</strong><span className="vm-usage-divider">/</span><span>{allocationText}</span></span>{progress !== undefined ? <ProgressBar value={progress} label={`${metricLabel} ${usedText}`} /> : null}</div>;
 }
 
 function VMMobileList({ vms, onSelect }: { vms: ManagedVM[]; onSelect: (taskId: string) => void }) {
@@ -397,7 +410,9 @@ function VMDetailDrawer({ onClose, children }: { onClose: () => void; children: 
 
 function VMDetailPage({ onBack, children }: { onBack: () => void; children: ReactNode }) {
   const { t } = useTranslation();
-  return <div className="page-stack vm-detail-page"><div className="vm-detail-toolbar"><Button variant="ghost" icon={<ChevronLeft />} onClick={onBack}>{t("vms.backToList")}</Button></div>{children}</div>;
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, []);
+  return <div className="vm-detail-page" ref={ref}><div className="vm-detail-toolbar"><Button variant="ghost" icon={<ChevronLeft />} onClick={onBack}>{t("vms.backToList")}</Button></div>{children}</div>;
 }
 
 function VMActionParameters({ action, parameters, onChange }: { action: string; parameters: Record<string, unknown>; onChange: (parameters: Record<string, unknown>) => void }) {
@@ -508,7 +523,7 @@ function VMActionsTab({ vm, locale, onAction, actionError }: { vm: ManagedVM; lo
 }
 
 function MetricCell({ label, value, detail, progress, unknown }: { label: string; value: string; detail?: string; progress?: number; unknown?: boolean }) {
-  return <div className="metric-cell"><div className="metric-label"><span>{label}</span></div><strong className={unknown ? "metric-unknown" : undefined}>{value}</strong>{detail ? <span className="metric-subline">{detail}</span> : null}{progress !== undefined ? <ProgressBar value={progress} /> : null}</div>;
+  return <div className="metric-cell"><div className="metric-label"><span>{label}</span></div><strong className={unknown ? "metric-unknown" : undefined}>{value}</strong>{detail ? <span className="metric-subline">{detail}</span> : null}{progress !== undefined ? <ProgressBar value={progress} label={label} /> : null}</div>;
 }
 
 function usagePercent(value: string | null, limit: string | null): number | undefined {

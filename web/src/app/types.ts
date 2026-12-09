@@ -56,7 +56,7 @@ export type ObservationState = "available" | "stale" | "missing" | "failed" | "u
 export type PublicServiceState = "available" | "degraded" | "unknown";
 export type VMState = "preparing" | "active" | "cached" | "closing" | "deleting" | "failed" | "absent";
 export type LeaseState = "effective" | "expired" | "absent" | "unknown" | "pinned";
-export type VMSortKey = "updated_at" | "session_id" | "state" | "cpu" | "memory" | "disk" | "lease_expires_at";
+export type VMSortKey = "task_id" | "updated_at" | "session_id" | "state" | "cpu" | "memory" | "disk" | "lease_expires_at";
 export type VMSortOrder = "asc" | "desc";
 
 export interface PublicStatus {
@@ -149,7 +149,7 @@ export interface VMObservedBytes {
 }
 
 export interface VMUsage {
-  state: ObservationState | "unavailable";
+  state: VMObservationState | "unavailable";
   observed_at: string | null;
   stale_after_seconds: number;
   safe_code: string | null;

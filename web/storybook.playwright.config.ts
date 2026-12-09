@@ -3,7 +3,10 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e-storybook",
   timeout: 30_000,
-  fullyParallel: true,
+  // Storybook iframe stories share one dev server; parallel workers make the
+  // story waits flaky. Keep one worker and run files serially.
+  fullyParallel: false,
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? "line" : "list",

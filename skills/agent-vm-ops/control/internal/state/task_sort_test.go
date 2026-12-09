@@ -149,6 +149,20 @@ func TestListTasksPageSortsMissingResourceValues(t *testing.T) {
 	if got := taskIDs(page); got != "d,b" || more {
 		t.Fatalf("memory desc null page = %s more=%v", got, more)
 	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "desc", Limit: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "c,a,d" || !more {
+		t.Fatalf("memory desc null-rank page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "desc", AfterNullRank: 1, AfterTaskID: "d", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "b" || more {
+		t.Fatalf("memory desc null-rank tail = %s more=%v", got, more)
+	}
 
 	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "memory", Order: "asc", Limit: 2})
 	if err != nil {
@@ -218,6 +232,20 @@ func TestListTasksPageSortsUnparseableLease(t *testing.T) {
 	}
 	if got := taskIDs(page); got != "d,b" || more {
 		t.Fatalf("lease desc null page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "lease_expires_at", Order: "desc", Limit: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "c,a,d" || !more {
+		t.Fatalf("lease desc null-rank page = %s more=%v", got, more)
+	}
+	page, more, err = store.ListTasksPage(ctx, TaskPageFilter{Sort: "lease_expires_at", Order: "desc", AfterNullRank: 1, AfterTaskID: "d", Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := taskIDs(page); got != "b" || more {
+		t.Fatalf("lease desc null-rank tail = %s more=%v", got, more)
 	}
 }
 

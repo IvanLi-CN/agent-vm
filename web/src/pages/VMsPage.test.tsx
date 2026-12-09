@@ -2,7 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as api from "../app/api";
 import { ManagementAuthProvider } from "../app/auth";
+import { writeOperationRecovery } from "../app/operationRecovery";
+import type { Operation } from "../app/types";
 import { VMsPage } from "./VMsPage";
 
 function renderPage() {
@@ -12,7 +15,7 @@ function renderPage() {
 
 function stubViewport(mode: "medium" | "mobile") {
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
-    matches: mode === "mobile" ? query.includes("860") : query.includes("1279"),
+    matches: mode === "mobile" ? query.includes("860") : query.includes("1439"),
     media: query,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
@@ -20,8 +23,24 @@ function stubViewport(mode: "medium" | "mobile") {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  window.sessionStorage.clear();
 });
+
+const recoveryOperation: Operation = {
+  operation_id: "50e8400e-ccf8-4c7b-8d1d-14f66c7fb126",
+  action: "restart",
+  status: "succeeded",
+  phase: "completed",
+  target: { kind: "vm", id: "task_aurora_02" },
+  actor: { issuer: "https://issuer.example", subject: "admin", role: "administrator" },
+  reason: null,
+  created_at: "2026-11-04T08:00:00Z",
+  updated_at: "2026-11-04T08:00:00Z",
+  result: { effect: "completed" },
+  error: null,
+};
 
 describe("VM table", () => {
   it("sorts by allocation and shows usage / allocation without inventing zeroes", async () => {
@@ -69,6 +88,7 @@ describe("VM table", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(5);
     await user.click(await screen.findByRole("button", { name: /task aurora 02/i }));
     const back = await screen.findByRole("button", { name: /返回列表|Back to list/i });
+    expect(back).toHaveFocus();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     await user.click(back);
     expect(await screen.findByRole("button", { name: /task aurora 02/i })).toBeInTheDocument();
@@ -112,6 +132,21 @@ describe("VM table", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /VM 详情|VM details/i })).not.toBeInTheDocument());
   });
 
+  it("closes a pending action when the selected VM changes", async () => {
+    stubViewport("medium");
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/vms");
+    renderPage();
+    await user.click(await screen.findByRole("row", { name: /task aurora 02/i }));
+    const drawer = await screen.findByRole("dialog", { name: /VM 详情|VM details/i });
+    await user.click(within(drawer).getByRole("tab", { name: /动作|Actions/i }));
+    await user.click(await within(drawer).findByRole("button", { name: /重启|Restart/i }));
+    expect(await screen.findByRole("dialog", { name: /确认|Confirm/i })).toBeInTheDocument();
+    window.history.pushState({}, "", "/vms/task_example_01");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /确认|Confirm/i })).not.toBeInTheDocument());
+  });
+
   it("opens the medium drawer from the keyboard", async () => {
     stubViewport("medium");
     const user = userEvent.setup();
@@ -136,9 +171,19 @@ describe("VM table", () => {
 
   it("opens the medium drawer from a deep link", async () => {
     stubViewport("medium");
+    vi.spyOn(api, "listVMs").mockRejectedValueOnce(new Error("list failed"));
     window.history.replaceState({}, "", "/vms/task_aurora_02");
     renderPage();
     const drawer = await screen.findByRole("dialog", { name: /VM 详情|VM details/i });
     expect(await within(drawer).findByText("session_aurora_02")).toBeInTheDocument();
+  });
+
+  it("shows the operation recovery notice on the mobile detail page", async () => {
+    stubViewport("mobile");
+    vi.spyOn(api, "getOperation").mockResolvedValue(recoveryOperation);
+    writeOperationRecovery("/vms", recoveryOperation.operation_id);
+    window.history.replaceState({}, "", "/vms/task_aurora_02");
+    renderPage();
+    expect(await screen.findByTestId("operation-recovery-notice")).toBeInTheDocument();
   });
 });

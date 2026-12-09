@@ -1776,8 +1776,10 @@ components:
           $ref: "#/components/schemas/PageInfo"
         usage_partial:
           type: boolean
+          description: True when any active row's usage summary is incomplete, failed, stale, or missing. Only present when include=usage.
         usage_unavailable:
           type: boolean
+          description: True when no observer is available, or the page has active rows and none produced an observed summary. Only present when include=usage.
     VMUsage:
       type: object
       additionalProperties: false
@@ -1794,6 +1796,7 @@ components:
           minimum: 1
         safe_code:
           type: [string, "null"]
+          description: Stable safe code for an unavailable or unverified usage summary; absent for an available summary.
         cpu_usage_percent:
           $ref: "#/components/schemas/ObservedNumber"
         memory_used_bytes:

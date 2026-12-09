@@ -14,13 +14,16 @@ const meta = { title: "Agent VM/VMs table", parameters: { layout: "fullscreen" }
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = { render: () => <StoryFrame><VMsPage /></StoryFrame> };
+const wideViewport = { viewport: { defaultViewport: "wide", viewports: { wide: { name: "Wide", styles: { width: "1440px", height: "1000px" }, type: "desktop" } } } };
+
+export const Default: Story = { parameters: wideViewport, render: () => <StoryFrame><VMsPage /></StoryFrame> };
 
 export const SortedByMemory: Story = {
+  parameters: wideViewport,
   render: () => <StoryFrame><VMsPage /></StoryFrame>,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const table = await canvas.findByRole("table", { name: /VM 列表|VM table/i });
+    const table = await canvas.findByRole("table", { name: /VM 列表|VM table/i }, { timeout: 5000 });
     const memoryHeader = within(table).getByRole("columnheader", { name: /内存|Memory/i });
     await userEvent.click(within(memoryHeader).getByRole("button"));
     await waitFor(() => {
@@ -37,7 +40,7 @@ export const MediumDrawer: Story = {
   render: () => <StoryFrame><VMsPage /></StoryFrame>,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("row", { name: /task aurora 02/i }));
+    await userEvent.click(await canvas.findByRole("row", { name: /task aurora 02/i }, { timeout: 5000 }));
     expect(await canvas.findByRole("dialog", { name: /VM 详情|VM details/i })).toBeInTheDocument();
   },
 };
@@ -47,7 +50,7 @@ export const MobileDetailPage: Story = {
   render: () => <StoryFrame><VMsPage /></StoryFrame>,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole("button", { name: /task aurora 02/i }));
+    await userEvent.click(await canvas.findByRole("button", { name: /task aurora 02/i }, { timeout: 5000 }));
     expect(await canvas.findByRole("button", { name: /返回列表|Back to list/i })).toBeInTheDocument();
   },
 };

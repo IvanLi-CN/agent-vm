@@ -730,6 +730,7 @@ func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.
 	}
 	pageCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	now := authority.Clock().UTC()
 	semaphore := authority.usageSemaphore()
 	var mu sync.Mutex
 	var wait sync.WaitGroup
@@ -751,7 +752,7 @@ func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.
 			if cached, ok := authority.cachedVMUsage(task); ok {
 				mu.Lock()
 				summaries[task.TaskID] = cached
-				if !vmUsageComplete(cached) {
+				if !vmUsageComplete(cached, now) {
 					partial = true
 				}
 				if vmUsageObserved(cached) {
@@ -762,6 +763,19 @@ func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.
 			}
 			select {
 			case semaphore <- struct{}{}:
+				if pageCtx.Err() != nil {
+					<-semaphore
+					code := "observation_deferred"
+					if ctx.Err() != nil {
+						code = "observation_canceled"
+					}
+					summary := vmUsagePlaceholder("unverified", code)
+					mu.Lock()
+					summaries[task.TaskID] = summary
+					partial = true
+					mu.Unlock()
+					return
+				}
 			case <-pageCtx.Done():
 				code := "observation_deferred"
 				if ctx.Err() != nil {
@@ -776,23 +790,26 @@ func (authority *Authority) vmUsageSummaries(ctx context.Context, tasks []state.
 			}
 			observationCtx, observationCancel := context.WithTimeout(pageCtx, 2*time.Second)
 			value, err := observer.ObserveVM(observationCtx, task.TaskID)
-			canceled := pageCtx.Err() != nil
+			clientCanceled := ctx.Err() != nil
+			pageExpired := pageCtx.Err() != nil
 			observationCancel()
 			<-semaphore
 			summary := vmUsagePlaceholder("unverified", "observation_failed")
 			if err == nil {
 				summary = vmUsageFromObservation(value)
-			} else if canceled {
+			} else if clientCanceled {
 				summary = vmUsagePlaceholder("unverified", "observation_canceled")
+			} else if pageExpired {
+				summary = vmUsagePlaceholder("unverified", "observation_deferred")
 			} else if errors.Is(err, context.DeadlineExceeded) {
 				summary = vmUsagePlaceholder("unverified", "observation_timeout")
 			}
-			if !canceled {
+			if !clientCanceled && !pageExpired {
 				authority.storeVMUsage(task, summary)
 			}
 			mu.Lock()
 			summaries[task.TaskID] = summary
-			if !vmUsageComplete(summary) {
+			if !vmUsageComplete(summary, now) {
 				partial = true
 			}
 			if vmUsageObserved(summary) {
@@ -876,8 +893,19 @@ func vmUsageFromObservation(value map[string]any) map[string]any {
 	return summary
 }
 
-func vmUsageComplete(value map[string]any) bool {
+func vmUsageComplete(value map[string]any, now time.Time) bool {
 	if value == nil || value["state"] != "available" {
+		return false
+	}
+	observedAt, _ := value["observed_at"].(string)
+	if observedAt == "" {
+		return false
+	}
+	observed, err := time.Parse(time.RFC3339Nano, observedAt)
+	if err != nil {
+		return false
+	}
+	if now.Sub(observed) > vmUsageStaleAfter(value["stale_after_seconds"]) {
 		return false
 	}
 	for _, key := range []string{"cpu_usage_percent", "memory_used_bytes", "disk_used_bytes"} {
@@ -885,8 +913,37 @@ func vmUsageComplete(value map[string]any) bool {
 		if !ok || metric["state"] != "available" {
 			return false
 		}
+		if key == "cpu_usage_percent" {
+			if metric["value"] == nil {
+				return false
+			}
+		} else if metric["value_bytes"] == nil {
+			return false
+		}
 	}
 	return true
+}
+
+func vmUsageStaleAfter(value any) time.Duration {
+	switch typed := value.(type) {
+	case int:
+		if typed > 0 {
+			return time.Duration(typed) * time.Second
+		}
+	case int64:
+		if typed > 0 {
+			return time.Duration(typed) * time.Second
+		}
+	case float64:
+		if typed > 0 {
+			return time.Duration(typed) * time.Second
+		}
+	case json.Number:
+		if parsed, err := typed.Int64(); err == nil && parsed > 0 {
+			return time.Duration(parsed) * time.Second
+		}
+	}
+	return 30 * time.Second
 }
 
 func vmUsageObserved(value map[string]any) bool {
@@ -2405,7 +2462,7 @@ func vmPageRequest(query url.Values) (int, string, string, vmCursor, bool, error
 				if _, parseErr := strconv.ParseInt(cursor.Value, 10, 64); parseErr != nil {
 					return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
 				}
-			case "updated_at", "lease_expires_at":
+			case "updated_at":
 				if !validSortTime(cursor.Value) {
 					return 0, "", "", vmCursor{}, false, errors.New("cursor is invalid")
 				}
@@ -2489,7 +2546,7 @@ func vmCursorForTask(task *state.Task, sortKey, order string) (vmCursor, error) 
 	case "updated_at":
 		cursor.Value = task.UpdatedAt
 	case "lease_expires_at":
-		if task.LeaseExpiresAt == nil || !validSortTime(*task.LeaseExpiresAt) {
+		if task.LeaseExpiresAt == nil || *task.LeaseExpiresAt == "" {
 			cursor.NullRank = 1
 		} else {
 			cursor.Value = *task.LeaseExpiresAt

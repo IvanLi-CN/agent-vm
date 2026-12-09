@@ -44,7 +44,7 @@ VM 清单只有在 task 为 `active` 且租约时间有效时才能显示 `lease
 
 管理台使用独立 additive `hold=held|unheld` 查询参数筛选保留。`lease_state` 的 `effective`、`expired`、`absent`、`unknown` 排除保留中的 VM；`lease_state=pinned` 仍是协议 4 和旧客户端的兼容选择器，返回保留中的 VM，不因界面拆分而删除。
 
-`GET /api/v1/vms` 的 `include=usage` 在每行附加有界 `usage` 摘要，并在页级返回 `usage_partial` 或 `usage_unavailable`；观测失败、过期或不可用时保持 null 和对应状态，不补零。`sort` 支持 `task_id`、`session_id`、`state`、`updated_at`、`lease_expires_at`、`cpu`、`memory`、`disk`，`order` 为 `asc` 或 `desc`；usage 只用于展示，不能排序。cursor 不透明并绑定 sort、order、null rank、排序值和 task ID，无效或不匹配的 cursor 返回 400；缺失资源键和无法解析的租约值排最后。
+`GET /api/v1/vms` 的 `include=usage` 在每行附加有界 `usage` 摘要，并在页级返回 `usage_partial` 或 `usage_unavailable`；观测失败或不可用时保持 null 和对应状态，不补零。`stale` 由前端按 `observed_at` 与 `stale_after_seconds` 派生，服务端不返回 `stale` 状态；stale 行仍计为已观测，并使页面 `usage_partial=true`。`sort` 支持 `task_id`、`session_id`、`state`、`updated_at`、`lease_expires_at`、`cpu`、`memory`、`disk`，`order` 为 `asc` 或 `desc`；usage 只用于展示，不能排序。cursor 不透明并绑定 sort、order、null rank、排序值和 task ID，无效或不匹配的 cursor 返回 400；缺失资源键和无法解析的租约值排最后。
 
 `GET /api/v1/vms/{task_id}/observation` 返回详情专用的点观测：CPU 使用率、内存使用/峰值、根磁盘使用、网络累计收发、进程数、原生状态和 guest 可用性。缺失值保持 null 与 `unverified`，不得转换为零；服务端不提供历史或趋势，浏览器在详情性能标签打开时按 10 秒轮询并在 30 秒后标记过期。CPU 使用率由服务端两次原生采样计算，首次采样为 `unverified`。
 
