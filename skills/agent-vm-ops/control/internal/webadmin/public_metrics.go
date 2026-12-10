@@ -2,6 +2,7 @@ package webadmin
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http"
 	"time"
@@ -238,27 +239,17 @@ func publicMetricsResourcesFrom(metrics map[string]any, host native.HostResource
 	if resources == nil {
 		resources = map[string]any{}
 	}
-	if total, ok := positiveInt64(nestedNumber(resources, "limits", "cpu")); ok {
+	if total, ok := positiveInt64(nestedNumber(metrics, "ct_cpu", "capacity_vcpu")); ok {
 		result.CPU.VirtualTotalVCPU = total
-	} else if capacity, ok := positiveInt64(nestedNumber(metrics, "ct_cpu", "capacity_vcpu")); ok {
-		result.CPU.VirtualTotalVCPU = capacity
 	}
-	if used, ok := allocatedPlusReserved(resources, "cpu"); ok {
+	if used, ok := nonNegativeFloatValue(nestedNumber(metrics, "ct_cpu", "usage_cores")); ok {
 		result.CPU.VirtualUsedVCPU = used
 	}
-	if total, ok := positiveInt64(nestedNumber(resources, "limits", "memory_mib")); ok {
-		if bytes, ok := multiplyInt64(total, bytesPerMiB); ok {
-			result.Memory.VirtualTotalBytes = bytes
-		}
-	} else if capacity, ok := positiveInt64(nestedNumber(metrics, "ct_memory", "capacity_bytes")); ok {
-		result.Memory.VirtualTotalBytes = capacity
-	} else if capacity, ok := positiveInt64(nestedNumber(resources, "memory", "limit_bytes")); ok {
-		result.Memory.VirtualTotalBytes = capacity
+	if total, ok := positiveInt64(nestedNumber(metrics, "ct_memory", "capacity_bytes")); ok {
+		result.Memory.VirtualTotalBytes = total
 	}
-	if used, ok := allocatedPlusReserved(resources, "memory_mib"); ok {
-		if bytes, ok := multiplyInt64(used, bytesPerMiB); ok {
-			result.Memory.VirtualUsedBytes = bytes
-		}
+	if used, ok := nonNegativeInt64(nestedNumber(metrics, "ct_memory", "current_bytes")); ok {
+		result.Memory.VirtualUsedBytes = used
 	}
 	if host.CPUTotalCores != nil && *host.CPUTotalCores > 0 {
 		result.CPU.PhysicalTotalCores = *host.CPUTotalCores
@@ -278,6 +269,8 @@ func publicMetricsResourcesFrom(metrics map[string]any, host native.HostResource
 			result.Swap.UsedBytes = *host.SwapUsedBytes
 		}
 	}
+	// Disk remains the logical admission view committed in the public contract;
+	// the contract has no physical disk fields.
 	if total, ok := positiveInt64(nestedNumber(resources, "limits", "disk_gib")); ok {
 		if bytes, ok := multiplyInt64(total, bytesPerGiB); ok {
 			result.Disk.TotalBytes = bytes
@@ -307,6 +300,35 @@ func allocatedPlusReserved(resources map[string]any, key string) (int64, bool) {
 func positiveInt64(value any) (int64, bool) {
 	parsed, ok := nonNegativeInt64(value)
 	return parsed, ok && parsed > 0
+}
+
+func nonNegativeFloatValue(value any) (float64, bool) {
+	var parsed float64
+	switch typed := value.(type) {
+	case int:
+		parsed = float64(typed)
+	case int64:
+		parsed = float64(typed)
+	case float64:
+		parsed = typed
+	case *float64:
+		if typed == nil {
+			return 0, false
+		}
+		parsed = *typed
+	case json.Number:
+		value, err := typed.Float64()
+		if err != nil {
+			return 0, false
+		}
+		parsed = value
+	default:
+		return 0, false
+	}
+	if math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 {
+		return 0, false
+	}
+	return parsed, true
 }
 
 func multiplyInt64(value, multiplier int64) (int64, bool) {

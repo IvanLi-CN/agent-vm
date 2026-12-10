@@ -9,13 +9,15 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	defaultCgroupRoot = "/sys/fs/cgroup"
-	defaultCgroupFile = "/proc/self/cgroup"
-	defaultMountsFile = "/proc/self/mountinfo"
+	defaultCgroupRoot   = "/sys/fs/cgroup"
+	defaultCgroupFile   = "/proc/self/cgroup"
+	defaultMountsFile   = "/proc/self/mountinfo"
+	minCPUUsageInterval = 5 * time.Second
 )
 
 type PSIValues struct {
@@ -34,6 +36,9 @@ type CPUObservation struct {
 	CgroupPath string
 	Metric     string
 	Capacity   int64
+	// UsageCores is actual CT CPU usage in cores, derived from two cgroup
+	// cpu.stat usage_usec samples. It stays nil until both samples exist.
+	UsageCores *float64
 	Some       PSIValues
 	Full       PSIValues
 	ObservedAt time.Time
@@ -58,6 +63,7 @@ func (observation CPUObservation) Map() map[string]any {
 		"mountpoint": observation.Mountpoint, "mount_root": observation.MountRoot,
 		"filesystem": observation.Filesystem, "cgroup_path": observation.CgroupPath,
 		"metric": observation.Metric, "capacity_vcpu": observation.Capacity,
+		"usage_cores": observation.UsageCores,
 		"observed_at": observation.ObservedAt.UTC().Format(time.RFC3339Nano),
 		"verified":    true, "some": observation.Pressure()["some"], "full": observation.Pressure()["full"],
 	}
@@ -72,6 +78,11 @@ type LinuxCPUObserver struct {
 	ReadFile   func(string) ([]byte, error)
 	CPUCount   func() int
 	Now        func() time.Time
+
+	usageMu        sync.Mutex
+	lastUsageUsec  uint64
+	lastUsageAt    time.Time
+	lastUsageCores *float64
 }
 
 func NewCPUObserver() *LinuxCPUObserver {
@@ -116,12 +127,76 @@ func (observer *LinuxCPUObserver) Observe(ctx context.Context) (CPUObservation, 
 	if observer.Now != nil {
 		now = observer.Now
 	}
+	observedAt := now().UTC()
+	usageMetric := cgroupMetricPath(root, cgroupPath, "cpu.stat")
+	usageUsec, usageOK := observer.readCPUUsageUsec(usageMetric)
+	usageCores := observer.sampleCPUUsage(usageUsec, usageOK, observedAt)
 	return CPUObservation{
 		Scope: "ct-cpu-pressure", Sources: []string{"cgroupfs"},
 		Mountpoint: root, MountRoot: "/", Filesystem: "cgroup2",
 		CgroupPath: cgroupPath, Metric: metric, Capacity: capacity,
-		Some: pressure.Some, Full: pressure.Full, ObservedAt: now().UTC(),
+		UsageCores: usageCores,
+		Some:       pressure.Some, Full: pressure.Full, ObservedAt: observedAt,
 	}, nil
+}
+
+func (observer *LinuxCPUObserver) readCPUUsageUsec(metric string) (uint64, bool) {
+	raw, err := observer.read(metric)
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range splitLines(string(raw)) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[0] != "usage_usec" {
+			continue
+		}
+		value, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return value, true
+	}
+	return 0, false
+}
+
+// sampleCPUUsage converts a usage_usec delta into fractional cores. A missing
+// or backwards sample resets the baseline so the next observation stays null
+// until two valid samples exist again.
+func (observer *LinuxCPUObserver) sampleCPUUsage(usageUsec uint64, ok bool, now time.Time) *float64 {
+	observer.usageMu.Lock()
+	defer observer.usageMu.Unlock()
+	if !ok {
+		observer.lastUsageAt = time.Time{}
+		observer.lastUsageCores = nil
+		return nil
+	}
+	if observer.lastUsageAt.IsZero() {
+		observer.lastUsageUsec = usageUsec
+		observer.lastUsageAt = now
+		observer.lastUsageCores = nil
+		return nil
+	}
+	elapsed := now.Sub(observer.lastUsageAt)
+	if elapsed <= 0 || usageUsec < observer.lastUsageUsec {
+		observer.lastUsageUsec = usageUsec
+		observer.lastUsageAt = now
+		observer.lastUsageCores = nil
+		return nil
+	}
+	if elapsed < minCPUUsageInterval {
+		return observer.lastUsageCores
+	}
+	cores := float64(usageUsec-observer.lastUsageUsec) / float64(elapsed.Microseconds())
+	if math.IsNaN(cores) || math.IsInf(cores, 0) || cores < 0 {
+		observer.lastUsageUsec = usageUsec
+		observer.lastUsageAt = now
+		observer.lastUsageCores = nil
+		return nil
+	}
+	observer.lastUsageUsec = usageUsec
+	observer.lastUsageAt = now
+	observer.lastUsageCores = &cores
+	return observer.lastUsageCores
 }
 
 func (observer *LinuxCPUObserver) read(path string) ([]byte, error) {

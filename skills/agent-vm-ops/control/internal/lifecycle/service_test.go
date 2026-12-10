@@ -2107,6 +2107,41 @@ func TestAdminMetricsPublishesVerifiedMemoryObservation(t *testing.T) {
 	}
 }
 
+func TestAdminMetricsPublishesCTCPUUsageCores(t *testing.T) {
+	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	usage := 2.75
+	service := New(store, config.Defaults(), Options{
+		CPU: staticCPUObserver{observation: observe.CPUObservation{Capacity: 8, UsageCores: &usage}},
+	})
+	metrics, err := service.adminMetrics(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctCPU := metrics["ct_cpu"].(map[string]any)
+	if ctCPU["capacity_vcpu"] != int64(8) {
+		t.Fatalf("ct_cpu capacity = %#v", ctCPU)
+	}
+	value, ok := ctCPU["usage_cores"].(*float64)
+	if !ok || value == nil || *value != 2.75 {
+		t.Fatalf("ct_cpu usage_cores = %#v", ctCPU["usage_cores"])
+	}
+
+	withoutUsage := New(store, config.Defaults(), Options{
+		CPU: staticCPUObserver{observation: observe.CPUObservation{Capacity: 8}},
+	})
+	metrics, err = withoutUsage.adminMetrics(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metrics["ct_cpu"].(map[string]any)["usage_cores"] != nil {
+		t.Fatalf("ct_cpu usage_cores = %#v want null", metrics["ct_cpu"])
+	}
+}
+
 func TestAdminMetricsFailsAdmissionReadinessWhenResidentMemoryIsUnverified(t *testing.T) {
 	store, err := state.OpenForTest(filepath.Join(t.TempDir(), "state.sqlite3"))
 	if err != nil {

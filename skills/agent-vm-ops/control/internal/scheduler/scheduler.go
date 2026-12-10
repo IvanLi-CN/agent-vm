@@ -130,6 +130,8 @@ func (scheduler *Scheduler) controllerLeaseValid() bool {
 // Sample related read-only lanes once, instead of competing for the remote
 // mirror with three independent epoch-synchronizing observation loops.
 func (scheduler *Scheduler) sampleObservationLoop(ctx context.Context) {
+	// This cadence is also the observation interval for the cgroup
+	// cpu.stat usage_usec delta behind ct_cpu.usage_cores.
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {

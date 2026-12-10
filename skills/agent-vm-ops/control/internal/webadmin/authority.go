@@ -3090,6 +3090,11 @@ func nonNegativeInt64(value any) (int64, bool) {
 	switch parsed := value.(type) {
 	case int64:
 		return parsed, parsed >= 0
+	case *int64:
+		if parsed == nil {
+			return 0, false
+		}
+		return *parsed, *parsed >= 0
 	case int:
 		return int64(parsed), parsed >= 0
 	case json.Number:

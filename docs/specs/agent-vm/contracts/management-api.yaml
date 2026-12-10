@@ -158,7 +158,7 @@ paths:
       operationId: getPublicMetrics
       security: []
       summary: Read an anonymous, aggregate-only public metrics snapshot
-      description: Returns one priority-selected public status, aggregate virtual and host-physical CPU and memory, host swap, virtual disk totals and usage, 24 consecutive hourly pressure buckets, and observation metadata. Virtual values keep their CT capacity and allocated-plus-reserved meaning; physical CPU, memory and swap values come only from the host observation boundary and are null when unreadable or unavailable. CPU usage may be fractional; byte values are integers; missing or unverified inputs stay null and are never rendered as zero. It never returns administrator identity, capabilities, host names, task or session identifiers, per-instance data, raw capacity or inventory, or unbounded labels. The series is owned by the service's rolling state-store ring and does not depend on Prometheus. The endpoint is anonymous, may be cached briefly, and emits CORS only for the configured public metrics origin.
+      description: Returns one priority-selected public status, aggregate virtual and host-physical CPU and memory, host swap, virtual disk totals and usage, 24 consecutive hourly pressure buckets, and observation metadata. Virtual CPU and memory values follow the control-plane CT observations (ct_cpu.capacity_vcpu, ct_cpu.usage_cores, ct_memory.capacity_bytes, ct_memory.current_bytes), not admission resources; physical CPU, memory and swap values come only from the host observation boundary and are null when unreadable or unavailable. CPU usage may be fractional; byte values are integers; missing or unverified inputs stay null and are never rendered as zero. It never returns administrator identity, capabilities, host names, task or session identifiers, per-instance data, raw capacity or inventory, or unbounded labels. The series is owned by the service's rolling state-store ring and does not depend on Prometheus. The endpoint is anonymous, may be cached briefly, and emits CORS only for the configured public metrics origin.
       responses:
         "200":
           description: Aggregate-only public metrics.
@@ -1564,9 +1564,11 @@ components:
             virtual_total_vcpu:
               type: [number, "null"]
               minimum: 0
+              description: Control-plane CT CPU limit from ct_cpu.capacity_vcpu; null when unverified.
             virtual_used_vcpu:
               type: [number, "null"]
               minimum: 0
+              description: Actual control-plane CT CPU usage in cores from ct_cpu.usage_cores; null until two cgroup cpu.stat samples exist.
             physical_total_cores:
               type: [integer, "null"]
               minimum: 0
@@ -1581,9 +1583,11 @@ components:
             virtual_total_bytes:
               type: [integer, "null"]
               minimum: 0
+              description: Control-plane CT memory limit from ct_memory.capacity_bytes; null when unverified.
             virtual_used_bytes:
               type: [integer, "null"]
               minimum: 0
+              description: Actual control-plane CT memory usage from ct_memory.current_bytes; null when missing.
             physical_total_bytes:
               type: [integer, "null"]
               minimum: 0
@@ -1591,8 +1595,10 @@ components:
               type: [integer, "null"]
               minimum: 0
         swap:
+          description: Host swap; both values are null when unreadable or no swap exists.
           $ref: "#/components/schemas/PublicMetricsBytes"
         disk:
+          description: Logical admission disk totals; the public contract has no physical disk fields.
           $ref: "#/components/schemas/PublicMetricsBytes"
     PublicMetricsBytes:
       type: object

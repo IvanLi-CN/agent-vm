@@ -33,22 +33,23 @@ func publicMetricsCapacity(now time.Time) map[string]any {
 			"requested": map[string]any{"cpu": int64(2), "memory_mib": int64(4096), "disk_gib": int64(20)},
 		},
 		"resources": map[string]any{
-			"allocated":       map[string]any{"cpu": int64(3), "memory_mib": int64(8192), "disk_gib": int64(40)},
-			"reserved":        map[string]any{"cpu": int64(1), "memory_mib": int64(2048), "disk_gib": int64(10)},
-			"limits":          map[string]any{"cpu": int64(16), "memory_mib": int64(65536), "disk_gib": int64(500)},
-			"remaining":       map[string]any{"cpu": int64(12), "memory_mib": int64(55296), "disk_gib": int64(450)},
+			"allocated":       map[string]any{"cpu": int64(3), "memory_mib": int64(2048), "disk_gib": int64(40)},
+			"reserved":        map[string]any{"cpu": int64(1), "memory_mib": int64(1024), "disk_gib": int64(10)},
+			"limits":          map[string]any{"cpu": int64(8), "memory_mib": int64(32768), "disk_gib": int64(500)},
+			"remaining":       map[string]any{"cpu": int64(4), "memory_mib": int64(29696), "disk_gib": int64(450)},
 			"memory_pressure": false,
 			"policy":          map[string]any{"cpu_startup_pressure_full_avg10_percent": float64(20)},
 		},
 		"ct_cpu": map[string]any{
 			"capacity_vcpu": int64(16),
+			"usage_cores":   float64(4.25),
 			"pressure": map[string]any{
 				"some": map[string]any{"avg10": float64(0)},
 				"full": map[string]any{"avg10": float64(0)},
 			},
 			"startup_pressure": map[string]any{"verified": true, "startup_blocked": false, "threshold_full_avg10_percent": float64(20)},
 		},
-		"ct_memory":   map[string]any{"capacity_bytes": int64(68719476736), "pressure": false},
+		"ct_memory":   map[string]any{"capacity_bytes": int64(68719476736), "current_bytes": int64(10737418240), "pressure": false},
 		"task_states": completeTaskStates(3),
 	}
 }
@@ -175,7 +176,7 @@ func TestPublicMetricsContractIsExactAndAggregateOnly(t *testing.T) {
 	if got := decodeJSONValue(t, cpu["virtual_total_vcpu"]); got != float64(16) {
 		t.Fatalf("virtual_total_vcpu=%v", got)
 	}
-	if got := decodeJSONValue(t, cpu["virtual_used_vcpu"]); got != float64(4) {
+	if got := decodeJSONValue(t, cpu["virtual_used_vcpu"]); got != 4.25 {
 		t.Fatalf("virtual_used_vcpu=%v", got)
 	}
 	if got := decodeJSONValue(t, cpu["physical_total_cores"]); got != float64(12) {
@@ -246,7 +247,7 @@ func TestPublicMetricsContractIsExactAndAggregateOnly(t *testing.T) {
 	}
 
 	body := recorder.Body.String()
-	for _, forbidden := range []string{`"issuer"`, `"subject"`, `"capabilities"`, `"task_id"`, `"session_id"`, `"instance_name"`, `"host"`, `"hostname"`, `"pid"`, `"error"`, `"path"`, `"cpuinfo"`, `"meminfo"`, `"swaps"`, `"ct_cpu"`, `"ct_memory"`, `"capacity_vcpu"`, `"inventory"`, `"labels"`} {
+	for _, forbidden := range []string{`"issuer"`, `"subject"`, `"capabilities"`, `"task_id"`, `"session_id"`, `"instance_name"`, `"host"`, `"hostname"`, `"pid"`, `"error"`, `"path"`, `"cpuinfo"`, `"meminfo"`, `"swaps"`, `"ct_cpu"`, `"ct_memory"`, `"capacity_vcpu"`, `"capacity_bytes"`, `"current_bytes"`, `"usage_cores"`, `"inventory"`, `"labels"`} {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("public metrics leaked %s: %s", forbidden, body)
 		}
@@ -410,60 +411,108 @@ func TestPublicMetricsNullPreservation(t *testing.T) {
 		want   map[string]map[string]any
 	}{
 		{
-			name: "no resources uses verified capacity",
+			name: "missing resources keeps CT virtual values",
 			mutate: func(metrics map[string]any) {
 				delete(metrics, "resources")
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": nil},
-				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": nil},
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
+				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": nil, "used_bytes": nil},
 			},
 		},
 		{
-			name: "logical cpu limit wins over capacity",
+			name: "logical cpu limit does not change CT virtual CPU",
 			mutate: func(metrics map[string]any) {
-				metrics["resources"].(map[string]any)["limits"].(map[string]any)["cpu"] = int64(8)
+				metrics["resources"].(map[string]any)["limits"].(map[string]any)["cpu"] = int64(99)
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": float64(8), "virtual_used_vcpu": float64(4)},
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
 				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": float64(536870912000), "used_bytes": float64(53687091200)},
 			},
 		},
 		{
-			name: "cpu capacity fallback",
+			name: "missing logical cpu limit does not change CT virtual CPU",
 			mutate: func(metrics map[string]any) {
 				delete(metrics["resources"].(map[string]any)["limits"].(map[string]any), "cpu")
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": float64(4)},
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
 				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": float64(536870912000), "used_bytes": float64(53687091200)},
 			},
 		},
 		{
-			name: "missing cpu capacity and limit",
+			name: "missing CT CPU capacity keeps total null",
 			mutate: func(metrics map[string]any) {
-				delete(metrics["resources"].(map[string]any)["limits"].(map[string]any), "cpu")
 				delete(metrics["ct_cpu"].(map[string]any), "capacity_vcpu")
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": nil, "virtual_used_vcpu": float64(4)},
+				"cpu":    {"virtual_total_vcpu": nil, "virtual_used_vcpu": 4.25},
 				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": float64(536870912000), "used_bytes": float64(53687091200)},
 			},
 		},
 		{
-			name: "memory capacity fallback",
+			name: "missing CT CPU usage keeps used null",
+			mutate: func(metrics map[string]any) {
+				delete(metrics["ct_cpu"].(map[string]any), "usage_cores")
+			},
+			want: map[string]map[string]any{
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": nil},
+				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
+				"disk":   {"total_bytes": float64(536870912000), "used_bytes": float64(53687091200)},
+			},
+		},
+		{
+			name: "CT memory capacity is used",
 			mutate: func(metrics map[string]any) {
 				delete(metrics["resources"].(map[string]any)["limits"].(map[string]any), "memory_mib")
 				metrics["ct_memory"].(map[string]any)["capacity_bytes"] = int64(2048)
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": float64(4)},
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
 				"memory": {"virtual_total_bytes": float64(2048), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": float64(536870912000), "used_bytes": float64(53687091200)},
+			},
+		},
+		{
+			name: "missing CT memory capacity keeps total null",
+			mutate: func(metrics map[string]any) {
+				delete(metrics["ct_memory"].(map[string]any), "capacity_bytes")
+			},
+			want: map[string]map[string]any{
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
+				"memory": {"virtual_total_bytes": nil, "virtual_used_bytes": float64(10737418240)},
+				"disk":   {"total_bytes": float64(536870912000), "used_bytes": float64(53687091200)},
+			},
+		},
+		{
+			name: "missing CT memory current keeps used null",
+			mutate: func(metrics map[string]any) {
+				delete(metrics["ct_memory"].(map[string]any), "current_bytes")
+			},
+			want: map[string]map[string]any{
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
+				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": nil},
+				"disk":   {"total_bytes": float64(536870912000), "used_bytes": float64(53687091200)},
+			},
+		},
+		{
+			name: "CT virtual values ignore resource limits and allocation",
+			mutate: func(metrics map[string]any) {
+				resources := metrics["resources"].(map[string]any)
+				resources["limits"].(map[string]any)["cpu"] = int64(99)
+				resources["limits"].(map[string]any)["memory_mib"] = int64(999999)
+				resources["allocated"].(map[string]any)["cpu"] = int64(90)
+				resources["allocated"].(map[string]any)["memory_mib"] = int64(900000)
+				resources["reserved"].(map[string]any)["cpu"] = int64(9)
+				resources["reserved"].(map[string]any)["memory_mib"] = int64(90000)
+			},
+			want: map[string]map[string]any{
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
+				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 			},
 		},
 		{
@@ -473,7 +522,7 @@ func TestPublicMetricsNullPreservation(t *testing.T) {
 				metrics["capacity"] = map[string]any{"verified": true, "total_bytes": int64(123456)}
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": float64(4)},
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
 				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": float64(123456), "used_bytes": float64(53687091200)},
 			},
@@ -485,19 +534,19 @@ func TestPublicMetricsNullPreservation(t *testing.T) {
 				metrics["capacity"] = map[string]any{"verified": false, "total_bytes": int64(123456)}
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": float64(4)},
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
 				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": nil, "used_bytes": float64(53687091200)},
 			},
 		},
 		{
-			name: "missing allocation keeps usage null",
+			name: "missing allocation only affects disk usage",
 			mutate: func(metrics map[string]any) {
 				delete(metrics["resources"].(map[string]any), "allocated")
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": nil},
-				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": nil},
+				"cpu":    {"virtual_total_vcpu": float64(16), "virtual_used_vcpu": 4.25},
+				"memory": {"virtual_total_bytes": float64(68719476736), "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": float64(536870912000), "used_bytes": nil},
 			},
 		},
@@ -510,7 +559,7 @@ func TestPublicMetricsNullPreservation(t *testing.T) {
 				delete(metrics["ct_memory"].(map[string]any), "capacity_bytes")
 			},
 			want: map[string]map[string]any{
-				"cpu":    {"virtual_total_vcpu": nil, "virtual_used_vcpu": float64(4)},
+				"cpu":    {"virtual_total_vcpu": nil, "virtual_used_vcpu": 4.25},
 				"memory": {"virtual_total_bytes": nil, "virtual_used_bytes": float64(10737418240)},
 				"disk":   {"total_bytes": nil, "used_bytes": float64(53687091200)},
 			},
