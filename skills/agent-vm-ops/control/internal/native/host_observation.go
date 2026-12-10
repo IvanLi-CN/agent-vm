@@ -22,7 +22,7 @@ func (r HostObservationRequest) Validate() error {
 		return errors.New("invalid observation slot")
 	}
 	switch r.Operation {
-	case "pool-capacity", "image-storage", "network-leases", "incus-quiet":
+	case "pool-capacity", "image-storage", "network-leases", "incus-quiet", "host-resources":
 		return nil
 	default:
 		return errors.New("invalid host observation")
@@ -34,6 +34,7 @@ type HostObservationResult struct {
 	Available *int64          `json:"available,omitempty"`
 	Addresses []string        `json:"addresses"`
 	Quiet     bool            `json:"quiet"`
+	Resources *HostResources  `json:"resources,omitempty"`
 }
 
 func (c *IncusClient) readHostObservation(ctx context.Context, operation string) (HostObservationResult, error) {
@@ -80,6 +81,13 @@ func ReadHostObservation(ctx context.Context, request HostObservationRequest) (H
 	case "incus-quiet":
 		if !value.Quiet {
 			return HostObservationResult{}, errors.New("native background operations are not clear")
+		}
+	case "host-resources":
+		if value.Resources == nil {
+			return HostObservationResult{}, errors.New("host resources are missing")
+		}
+		if err := value.Resources.Validate(); err != nil {
+			return HostObservationResult{}, err
 		}
 	}
 	return *value, nil

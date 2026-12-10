@@ -26,6 +26,10 @@ func OpenFreshRQLite(ctx context.Context, dsn string) (*Store, error) {
 		store.Close()
 		return nil, err
 	}
+	if err := store.EnsurePublicPressureSchema(ctx); err != nil {
+		store.Close()
+		return nil, err
+	}
 	return store, nil
 }
 
@@ -71,6 +75,10 @@ func ResumeFreshRQLite(ctx context.Context, dsn string) (*Store, error) {
 		return nil, err
 	}
 	if err := s.EnsureTaskHoldSchema(ctx); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if err := s.EnsurePublicPressureSchema(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}

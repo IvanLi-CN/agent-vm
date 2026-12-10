@@ -92,6 +92,9 @@ type ManagementConfig struct {
 	TrustedImageSourceIDs       []string                  `json:"trusted_image_source_ids"`
 	Authority                   ManagementAuthorityConfig `json:"authority"`
 	Upload                      ManagementUploadConfig    `json:"upload"`
+	// PublicMetricsOrigin enables CORS for the anonymous aggregate public
+	// metrics endpoint. Empty keeps CORS disabled.
+	PublicMetricsOrigin string `json:"public_metrics_origin"`
 }
 
 type Config struct {
@@ -352,6 +355,12 @@ func (c ManagementConfig) Validate(webOnly bool) error {
 	origin, err := url.Parse(c.ExternalOrigin)
 	if err != nil || origin.Scheme != "https" || origin.Host == "" || strings.Contains(origin.Host, "*") || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
 		return errors.New("config_invalid: management.external_origin must be one HTTPS origin without a path")
+	}
+	if c.PublicMetricsOrigin != "" {
+		publicOrigin, publicErr := url.Parse(c.PublicMetricsOrigin)
+		if publicErr != nil || publicOrigin.Scheme != "https" || publicOrigin.Host == "" || strings.Contains(publicOrigin.Host, "*") || publicOrigin.User != nil || publicOrigin.Path != "" || publicOrigin.RawQuery != "" || publicOrigin.Fragment != "" {
+			return errors.New("config_invalid: management.public_metrics_origin must be one HTTPS origin without a path")
+		}
 	}
 	if err := validateOIDC(c); err != nil {
 		return err

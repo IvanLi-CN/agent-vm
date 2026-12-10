@@ -13,7 +13,10 @@ type Scheduler struct {
 	Service *lifecycle.Service
 	Gate    LeaseGate
 	Startup func(context.Context) error
-	wake    chan struct{}
+	// PressureSample persists the public hourly pressure ring from the same
+	// capacity observation that feeds the Prometheus snapshot.
+	PressureSample func(context.Context, map[string]any)
+	wake           chan struct{}
 }
 
 type LeaseGate interface {
@@ -140,6 +143,13 @@ func (scheduler *Scheduler) sampleObservationLoop(ctx context.Context) {
 				value = map[string]any{"up": false, "observed_at": time.Now().UTC().Format(time.RFC3339Nano), "error": map[string]any{"code": control.Code, "message": control.Message}}
 			}
 			_ = scheduler.Service.Snapshots.Publish(source, value)
+		}
+		if err == nil && scheduler.PressureSample != nil {
+			if capacity, ok := lanes["capacity"].(map[string]any); ok && capacity != nil {
+				sampleCtx, sampleCancel := context.WithTimeout(ctx, 2*time.Second)
+				scheduler.PressureSample(sampleCtx, capacity)
+				sampleCancel()
+			}
 		}
 		select {
 		case <-ctx.Done():

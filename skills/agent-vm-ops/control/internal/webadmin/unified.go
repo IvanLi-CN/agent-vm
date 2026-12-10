@@ -107,13 +107,17 @@ func (server *UnifiedServer) Handler() http.Handler {
 func (server *UnifiedServer) browserAPI(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	request := c.Request
-	if request.Method == http.MethodOptions {
-		writeProblem(c.Writer, newAPIError("invalid_request", "method is not supported", http.StatusMethodNotAllowed, "request_validation", false, ""))
-		return
-	}
 	pathValue := strings.TrimPrefix(request.URL.Path, "/api/v1")
 	if pathValue == "" {
 		pathValue = "/"
+	}
+	if pathValue == "/public/metrics" {
+		server.servePublicMetrics(c)
+		return
+	}
+	if request.Method == http.MethodOptions {
+		writeProblem(c.Writer, newAPIError("invalid_request", "method is not supported", http.StatusMethodNotAllowed, "request_validation", false, ""))
+		return
 	}
 	if pathValue == "/auth/oidc/start" {
 		server.OIDC.oidcStart(c)
@@ -223,6 +227,45 @@ func (server *UnifiedServer) browserAPI(c *gin.Context) {
 		return
 	}
 	server.Authority.route(c.Writer, request, pathValue, principal.actor())
+}
+
+// servePublicMetrics keeps the anonymous aggregate endpoint outside the
+// browser-session and CSRF boundary. CORS is emitted only for the configured
+// blog origin; other origins receive no allow-origin header.
+func (server *UnifiedServer) servePublicMetrics(c *gin.Context) {
+	request := c.Request
+	server.writePublicMetricsCORS(c.Writer, request)
+	if request.Method == http.MethodOptions {
+		if c.Writer.Header().Get("Access-Control-Allow-Origin") != "" {
+			c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+			c.Writer.Header().Set("Access-Control-Allow-Headers", "Accept")
+			c.Writer.Header().Set("Access-Control-Max-Age", "600")
+		}
+		c.Writer.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if request.Method != http.MethodGet {
+		writeProblem(c.Writer, newAPIError("invalid_request", "method is not supported", http.StatusMethodNotAllowed, "request_validation", false, ""))
+		return
+	}
+	if server.Authority == nil {
+		writeProblem(c.Writer, newAPIError("authority_unavailable", "management authority is unavailable", http.StatusServiceUnavailable, "internal", true, ""))
+		return
+	}
+	server.Authority.getPublicMetrics(c.Writer, request)
+}
+
+func (server *UnifiedServer) writePublicMetricsCORS(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Add("Vary", "Origin")
+	configured := server.Config.PublicMetricsOrigin
+	if configured == "" {
+		return
+	}
+	origins := request.Header.Values("Origin")
+	if len(origins) != 1 || origins[0] != configured {
+		return
+	}
+	writer.Header().Set("Access-Control-Allow-Origin", configured)
 }
 
 func isUploadContentPath(method, pathValue string) bool {

@@ -152,6 +152,36 @@ paths:
         default:
           $ref: "#/components/responses/Problem"
 
+  /public/metrics:
+    get:
+      tags: [Public]
+      operationId: getPublicMetrics
+      security: []
+      summary: Read an anonymous, aggregate-only public metrics snapshot
+      description: Returns one priority-selected public status, aggregate virtual and host-physical CPU and memory, host swap, virtual disk totals and usage, 24 consecutive hourly pressure buckets, and observation metadata. Virtual values keep their CT capacity and allocated-plus-reserved meaning; physical CPU, memory and swap values come only from the host observation boundary and are null when unreadable or unavailable. CPU usage may be fractional; byte values are integers; missing or unverified inputs stay null and are never rendered as zero. It never returns administrator identity, capabilities, host names, task or session identifiers, per-instance data, raw capacity or inventory, or unbounded labels. The series is owned by the service's rolling state-store ring and does not depend on Prometheus. The endpoint is anonymous, may be cached briefly, and emits CORS only for the configured public metrics origin.
+      responses:
+        "200":
+          description: Aggregate-only public metrics.
+          headers:
+            Cache-Control:
+              description: Short public cache window for the delayed observation.
+              schema:
+                type: string
+            Access-Control-Allow-Origin:
+              description: Present only when the request Origin equals the configured public metrics origin.
+              schema:
+                type: string
+            Vary:
+              description: Includes Origin so a shared cache cannot reuse a CORS response for another origin.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicMetrics"
+        default:
+          $ref: "#/components/responses/Problem"
+
   /session:
     get:
       tags: [Session]
@@ -1482,6 +1512,111 @@ components:
           minimum: 1
         safe_code:
           type: [string, "null"]
+    PublicMetrics:
+      type: object
+      additionalProperties: false
+      required: [primary, resources, pressure_24h, active_sessions, observed_at, observation_state, stale_after_seconds]
+      properties:
+        primary:
+          $ref: "#/components/schemas/PublicMetricsPrimary"
+        resources:
+          $ref: "#/components/schemas/PublicMetricsResources"
+        pressure_24h:
+          type: array
+          minItems: 24
+          maxItems: 24
+          description: 24 consecutive UTC clock-hour buckets ending with the current hour, oldest first. A missing sample is unknown.
+          items:
+            $ref: "#/components/schemas/PublicMetricsPressureBucket"
+        active_sessions:
+          type: [integer, "null"]
+          minimum: 0
+        observed_at:
+          type: [string, "null"]
+          format: date-time
+        observation_state:
+          type: string
+          enum: [available, stale, missing, failed, unverified]
+        stale_after_seconds:
+          type: integer
+          minimum: 1
+    PublicMetricsPrimary:
+      type: object
+      additionalProperties: false
+      required: [level, reason]
+      properties:
+        level:
+          type: string
+          enum: [available, degraded, blocked, unknown]
+        reason:
+          type: string
+          enum: [capacity, cpu_pressure, memory_pressure, draining, observation]
+    PublicMetricsResources:
+      type: object
+      additionalProperties: false
+      required: [cpu, memory, swap, disk]
+      properties:
+        cpu:
+          type: object
+          additionalProperties: false
+          required: [virtual_total_vcpu, virtual_used_vcpu, physical_total_cores, physical_used_cores]
+          properties:
+            virtual_total_vcpu:
+              type: [number, "null"]
+              minimum: 0
+            virtual_used_vcpu:
+              type: [number, "null"]
+              minimum: 0
+            physical_total_cores:
+              type: [integer, "null"]
+              minimum: 0
+            physical_used_cores:
+              type: [number, "null"]
+              minimum: 0
+        memory:
+          type: object
+          additionalProperties: false
+          required: [virtual_total_bytes, virtual_used_bytes, physical_total_bytes, physical_used_bytes]
+          properties:
+            virtual_total_bytes:
+              type: [integer, "null"]
+              minimum: 0
+            virtual_used_bytes:
+              type: [integer, "null"]
+              minimum: 0
+            physical_total_bytes:
+              type: [integer, "null"]
+              minimum: 0
+            physical_used_bytes:
+              type: [integer, "null"]
+              minimum: 0
+        swap:
+          $ref: "#/components/schemas/PublicMetricsBytes"
+        disk:
+          $ref: "#/components/schemas/PublicMetricsBytes"
+    PublicMetricsBytes:
+      type: object
+      additionalProperties: false
+      required: [total_bytes, used_bytes]
+      properties:
+        total_bytes:
+          type: [integer, "null"]
+          minimum: 0
+        used_bytes:
+          type: [integer, "null"]
+          minimum: 0
+    PublicMetricsPressureBucket:
+      type: object
+      additionalProperties: false
+      required: [hour, level]
+      properties:
+        hour:
+          type: string
+          format: date-time
+          description: UTC clock-hour start.
+        level:
+          type: string
+          enum: [low, elevated, high, unknown]
     ObservedBytes:
       type: object
       additionalProperties: false
