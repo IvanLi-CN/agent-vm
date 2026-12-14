@@ -231,7 +231,7 @@ func (server *UnifiedServer) browserAPI(c *gin.Context) {
 
 // servePublicMetrics keeps the anonymous aggregate endpoint outside the
 // browser-session and CSRF boundary. CORS is emitted only for the configured
-// blog origin; other origins receive no allow-origin header.
+// readers; other origins receive no allow-origin header.
 func (server *UnifiedServer) servePublicMetrics(c *gin.Context) {
 	request := c.Request
 	server.writePublicMetricsCORS(c.Writer, request)
@@ -257,15 +257,19 @@ func (server *UnifiedServer) servePublicMetrics(c *gin.Context) {
 
 func (server *UnifiedServer) writePublicMetricsCORS(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Add("Vary", "Origin")
-	configured := server.Config.PublicMetricsOrigin
-	if configured == "" {
+	if len(server.Config.PublicMetricsOrigins) == 0 {
 		return
 	}
 	origins := request.Header.Values("Origin")
-	if len(origins) != 1 || origins[0] != configured {
+	if len(origins) != 1 {
 		return
 	}
-	writer.Header().Set("Access-Control-Allow-Origin", configured)
+	for _, configured := range server.Config.PublicMetricsOrigins {
+		if origins[0] == configured {
+			writer.Header().Set("Access-Control-Allow-Origin", configured)
+			return
+		}
+	}
 }
 
 func isUploadContentPath(method, pathValue string) bool {

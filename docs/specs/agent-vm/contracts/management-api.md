@@ -28,7 +28,7 @@ OIDC callback 兼容签发方返回的单值 `iss` 与 `scope`。存在 `iss` �
 | --- | --- |
 | `management.enabled` | 默认为 `false`；只有全部 OIDC、origin、session、Token 和 staging 限制校验通过后才可启用。 |
 | `management.external_origin` | 一个规范化 HTTPS origin；使用非默认端口时必须包含端口；不得包含路径、通配符或列表。 |
-| `management.public_metrics_origin` | 可选。公开聚合指标 `GET /api/v1/public/metrics` 允许 CORS 的唯一 HTTPS origin（通常是博客站点）；未配置时不下发 CORS 头。不得包含路径、通配符或列表。 |
+| `management.public_metrics_origins` | 可选。公开聚合指标 `GET /api/v1/public/metrics` 允许 CORS 的 HTTPS origin 列表；公开站与 Console 都渲染访客前端，因此两处 origin 都需要登记。未配置时不下发 CORS 头，单个条目不得包含路径或通配符。 |
 | `management.oidc.issuer` | 准确的 discovery issuer URL；discovery metadata 和 ID Token `iss` 必须匹配。 |
 | `management.oidc.client_id` | 注册的 client ID，绑定 callback 和 ID Token audience 校验。 |
 | `management.oidc.redirect_uri` | 稳定 Caddy origin 下的一个准确 callback URI；每个登录事务都保存它。 |

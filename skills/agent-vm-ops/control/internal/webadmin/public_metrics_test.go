@@ -758,7 +758,7 @@ func TestPublicMetricsCORSAndMethods(t *testing.T) {
 	if err := authority.Snapshots.Publish("capacity", publicMetricsCapacity(now)); err != nil {
 		t.Fatal(err)
 	}
-	cfg.PublicMetricsOrigin = "https://blog.example"
+	cfg.PublicMetricsOrigins = []string{"https://blog.example", "https://console.example"}
 	server, err := NewUnifiedServer(UnifiedOptions{
 		Config: cfg, Authority: authority, Store: store, Snapshots: authority.Snapshots,
 		Assets: fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("index")}}, Clock: authority.Clock,
@@ -773,6 +773,10 @@ func TestPublicMetricsCORSAndMethods(t *testing.T) {
 	}
 	if got := allowed.Header().Get("Vary"); !strings.Contains(got, "Origin") {
 		t.Fatalf("vary=%q", got)
+	}
+	console := publicMetricsRequest(t, server, http.MethodGet, "/api/v1/public/metrics", map[string]string{"Origin": "https://console.example"})
+	if got := console.Header().Get("Access-Control-Allow-Origin"); got != "https://console.example" {
+		t.Fatalf("second allowed origin=%q", got)
 	}
 	other := publicMetricsRequest(t, server, http.MethodGet, "/api/v1/public/metrics", map[string]string{"Origin": "https://evil.example"})
 	if got := other.Header().Get("Access-Control-Allow-Origin"); got != "" {
@@ -813,15 +817,15 @@ func TestPublicMetricsCORSAndMethods(t *testing.T) {
 
 func TestPublicMetricsOriginValidation(t *testing.T) {
 	cfg := testManagementConfig(t)
-	cfg.PublicMetricsOrigin = "https://blog.example"
+	cfg.PublicMetricsOrigins = []string{"https://blog.example", "https://console.example"}
 	if err := cfg.Validate(false); err != nil {
 		t.Fatal(err)
 	}
-	cfg.PublicMetricsOrigin = "http://blog.example"
+	cfg.PublicMetricsOrigins = []string{"https://blog.example", "http://console.example"}
 	if err := cfg.Validate(false); err == nil {
 		t.Fatal("accepted a non-HTTPS public metrics origin")
 	}
-	cfg.PublicMetricsOrigin = "https://blog.example/path"
+	cfg.PublicMetricsOrigins = []string{"https://console.example/path"}
 	if err := cfg.Validate(false); err == nil {
 		t.Fatal("accepted a public metrics origin with a path")
 	}
