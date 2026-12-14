@@ -815,6 +815,33 @@ func TestPublicMetricsCORSAndMethods(t *testing.T) {
 	}
 }
 
+func TestPublicMetricsCORSDeprecatedOrigin(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	authority, store, cfg := testAuthority(t)
+	authority.Clock = func() time.Time { return now }
+	authority.Snapshots = observe.NewSnapshotStore(t.TempDir())
+	if err := authority.Snapshots.Publish("capacity", publicMetricsCapacity(now)); err != nil {
+		t.Fatal(err)
+	}
+	cfg.PublicMetricsOrigins = nil
+	cfg.PublicMetricsOrigin = "https://blog.example"
+	server, err := NewUnifiedServer(UnifiedOptions{
+		Config: cfg, Authority: authority, Store: store, Snapshots: authority.Snapshots,
+		Assets: fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("index")}}, Clock: authority.Clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := publicMetricsRequest(t, server, http.MethodGet, "/api/v1/public/metrics", map[string]string{"Origin": "https://blog.example"})
+	if got := legacy.Header().Get("Access-Control-Allow-Origin"); got != "https://blog.example" {
+		t.Fatalf("deprecated origin=%q", got)
+	}
+	cfg.PublicMetricsOrigins = []string{"https://console.example"}
+	if got := cfg.PublicMetricsAllowedOrigins(); len(got) != 1 || got[0] != "https://console.example" {
+		t.Fatalf("list must win over the deprecated value: %v", got)
+	}
+}
+
 func TestPublicMetricsOriginValidation(t *testing.T) {
 	cfg := testManagementConfig(t)
 	cfg.PublicMetricsOrigins = []string{"https://blog.example", "https://console.example"}
@@ -828,5 +855,10 @@ func TestPublicMetricsOriginValidation(t *testing.T) {
 	cfg.PublicMetricsOrigins = []string{"https://console.example/path"}
 	if err := cfg.Validate(false); err == nil {
 		t.Fatal("accepted a public metrics origin with a path")
+	}
+	cfg.PublicMetricsOrigins = nil
+	cfg.PublicMetricsOrigin = "http://blog.example"
+	if err := cfg.Validate(false); err == nil {
+		t.Fatal("accepted a non-HTTPS deprecated public metrics origin")
 	}
 }
