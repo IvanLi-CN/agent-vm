@@ -343,6 +343,10 @@ func Open(path string, allowCreate bool) (*Store, error) {
 		store.Close()
 		return nil, err
 	}
+	if err := store.EnsurePublicPressureSchema(context.Background()); err != nil {
+		store.Close()
+		return nil, err
+	}
 	return store, nil
 }
 

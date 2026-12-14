@@ -28,6 +28,7 @@ import (
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/config"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/lifecycle"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/management"
+	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/native"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/observe"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/protocol"
 	"github.com/IvanLi-CN/agent-vm/skills/agent-vm-ops/control/internal/state"
@@ -48,26 +49,32 @@ type AuthorityOptions struct {
 	Snapshots      *observe.SnapshotStore
 	ProductVersion string
 	Clock          func() time.Time
+	HostResources  func(context.Context) (native.HostResources, error)
 }
 
 type Authority struct {
-	Config         config.ManagementConfig
-	Management     *management.Service
-	Lifecycle      *lifecycle.Service
-	Store          *state.Store
-	Snapshots      *observe.SnapshotStore
-	ProductVersion string
-	Clock          func() time.Time
-	uploadMu       sync.Mutex
-	publicStatusMu sync.Mutex
-	publicStatusAt time.Time
-	publicStatusOK bool
-	publicMetrics  map[string]any
-	publicErr      error
-	usageObserver  vmObservationSource
-	usageMu        sync.Mutex
-	usageCache     map[string]usageCacheEntry
-	usageSem       chan struct{}
+	Config             config.ManagementConfig
+	Management         *management.Service
+	Lifecycle          *lifecycle.Service
+	Store              *state.Store
+	Snapshots          *observe.SnapshotStore
+	ProductVersion     string
+	Clock              func() time.Time
+	uploadMu           sync.Mutex
+	publicStatusMu     sync.Mutex
+	publicStatusAt     time.Time
+	publicStatusOK     bool
+	publicMetrics      map[string]any
+	publicErr          error
+	HostResources      func(context.Context) (native.HostResources, error)
+	hostResourcesMu    sync.Mutex
+	hostResourcesAt    time.Time
+	hostResourcesOK    bool
+	hostResourcesValue native.HostResources
+	usageObserver      vmObservationSource
+	usageMu            sync.Mutex
+	usageCache         map[string]usageCacheEntry
+	usageSem           chan struct{}
 }
 
 type vmObservationSource interface {
@@ -100,6 +107,7 @@ func NewAuthority(options AuthorityOptions) (*Authority, error) {
 		Snapshots:      options.Snapshots,
 		ProductVersion: options.ProductVersion,
 		Clock:          options.Clock,
+		HostResources:  options.HostResources,
 		usageCache:     make(map[string]usageCacheEntry),
 		usageSem:       make(chan struct{}, 8),
 	}
@@ -347,7 +355,11 @@ func capacityObservation(metrics map[string]any, now time.Time) (fresh, unverifi
 	if observedAt == "" || parseErr != nil || observedTime.After(now) {
 		return false, true
 	}
-	if now.Sub(observedTime) > 60*time.Second {
+	return capacityObservationWithin(metrics, now, observedTime, 60*time.Second)
+}
+
+func capacityObservationWithin(metrics map[string]any, now, observedTime time.Time, staleAfter time.Duration) (fresh, unverified bool) {
+	if now.Sub(observedTime) > staleAfter {
 		return false, false
 	}
 	if _, ok := metrics["up"].(bool); !ok || !validTaskStates(metrics["task_states"]) || !validAdmissionObservation(metrics) || !validObservationConsistency(metrics) {
@@ -3078,6 +3090,11 @@ func nonNegativeInt64(value any) (int64, bool) {
 	switch parsed := value.(type) {
 	case int64:
 		return parsed, parsed >= 0
+	case *int64:
+		if parsed == nil {
+			return 0, false
+		}
+		return *parsed, *parsed >= 0
 	case int:
 		return int64(parsed), parsed >= 0
 	case json.Number:

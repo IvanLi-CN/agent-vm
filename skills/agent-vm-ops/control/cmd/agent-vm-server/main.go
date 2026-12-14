@@ -283,9 +283,21 @@ func serve(args []string) error {
 		managementService.SetMutationFence(roleGate.Changes)
 		managementService.SetMutationCommit(leaseCommit)
 	}
+	var authority *webadmin.Authority
 	if cfg.Management.Enabled {
-		authority, authorityErr := webadmin.NewAuthority(webadmin.AuthorityOptions{
+		var authorityErr error
+		authority, authorityErr = webadmin.NewAuthority(webadmin.AuthorityOptions{
 			Config: cfg.Management, Management: managementService, Lifecycle: service, Store: store, Snapshots: snapshots, ProductVersion: release.Version,
+			HostResources: func(ctx context.Context) (native.HostResources, error) {
+				result, err := native.ReadHostObservation(ctx, native.HostObservationRequest{Slot: cfg.Slot, Operation: "host-resources"})
+				if err != nil {
+					return native.HostResources{}, err
+				}
+				if result.Resources == nil {
+					return native.HostResources{}, errors.New("host resources are missing")
+				}
+				return *result.Resources, nil
+			},
 		})
 		if authorityErr != nil {
 			return authorityErr
@@ -320,6 +332,9 @@ func serve(args []string) error {
 		startup = managementService.RecoverPendingOperations
 	}
 	schedulerInstance := scheduler.NewWithStartup(service, roleGate, startup)
+	if authority != nil {
+		schedulerInstance.PressureSample = authority.RecordPublicPressureSample
+	}
 	slog.Info("agent vm control started", "socket", cfg.Socket, "database_backend", stateBackend(cfg.StateDB), "slot", cfg.Slot, "controller_lease", "fenced")
 	return schedulerInstance.Run(ctx)
 }

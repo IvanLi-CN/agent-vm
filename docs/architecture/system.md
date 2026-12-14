@@ -124,7 +124,7 @@ OIDC 提供方不可用、验证失败或事务重复消费时登录失败，不
 会话摘要、issuer/subject、能力、创建时间、过期时间和撤销状态存入共享状态。
 `GET /api/v1/session` 返回当前二元组、角色、能力和一次会话绑定的 CSRF token。
 每个写请求必须带同一会话、CSRF token 和与稳定 HTTPS 入口完全相等的 `Origin`；
-CORS 关闭。
+管理 API 的 CORS 关闭；唯一例外是匿名聚合公开指标 `GET /api/v1/public/metrics`，它只对配置的博客 origin 下发 CORS 头。
 浏览器会话不是 Agent Token，也不能调用 Agent API。
 
 管理员的授权检查必须同时满足：浏览器或机器 Token 已由配置的管理员主体认证、Token scope 覆盖操作，且目标 `session_id`、generation、lease 和 state version 当前有效。

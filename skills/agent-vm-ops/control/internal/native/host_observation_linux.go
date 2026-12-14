@@ -25,6 +25,10 @@ func (c *IncusClient) HostObservation(ctx context.Context, request HostObservati
 	case "incus-quiet":
 		err = c.verifyIncusOperationsClear(ctx)
 		value.Quiet = err == nil
+	case "host-resources":
+		resources, readErr := readHostResources(ctx)
+		value.Resources = &resources
+		err = readErr
 	}
 	return value, err
 }

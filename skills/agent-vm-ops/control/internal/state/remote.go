@@ -273,6 +273,10 @@ func openRemote(dsn string, allowCreate bool) (*Store, error) {
 		_ = store.Close()
 		return nil, err
 	}
+	if err := store.EnsurePublicPressureSchema(context.Background()); err != nil {
+		_ = store.Close()
+		return nil, err
+	}
 	return store, nil
 }
 
@@ -752,6 +756,25 @@ func (r *remoteBackend) ensureTaskHoldSchema(ctx context.Context) error {
 	defer r.mu.Unlock()
 	statements := make([]remoteStatement, 0, 2)
 	for _, statement := range splitSQLStatements(taskHoldSchema) {
+		statements = append(statements, remoteStatement{query: statement})
+	}
+	r.invalidateSync()
+	if _, err := r.request(ctx, statements, true); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ensurePublicPressureSchema adds the additive public pressure ring to an
+// existing remote authority. Like task holds, it is schema repair and does not
+// advance the state epoch.
+func (r *remoteBackend) ensurePublicPressureSchema(ctx context.Context) error {
+	if err := r.mu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer r.mu.Unlock()
+	statements := make([]remoteStatement, 0, 2)
+	for _, statement := range splitSQLStatements(publicPressureSchema) {
 		statements = append(statements, remoteStatement{query: statement})
 	}
 	r.invalidateSync()

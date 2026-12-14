@@ -4545,7 +4545,7 @@ func (s *Service) adminMetrics(ctx context.Context) (map[string]any, error) {
 				}
 			}
 			resourcesValue := map[string]any{"allocated": allocated, "reserved": reserved, "allocated_and_reserved": allocatedAndReserved, "limits": limits, "remaining": remaining, "policy": map[string]any{"cpu_overcommit_ratio": s.Config.CPUOvercommitRatio, "memory_overcommit_ratio": s.Config.MemoryOvercommitRatio, "cpu_startup_pressure_full_avg10_percent": s.Config.CPUStartupPressureFullAvg10Percent}, "memory": memoryObservation, "memory_pressure": memoryObservation["pressure"]}
-			ctCPU := map[string]any{"capacity_vcpu": nil, "pressure": nil, "startup_pressure": nil}
+			ctCPU := map[string]any{"capacity_vcpu": nil, "usage_cores": nil, "pressure": nil, "startup_pressure": nil}
 			maintenanceErr := s.maintenanceAdmission(ctx)
 			defaultReasons := []any{}
 			if maintenanceErr != nil {
@@ -4600,6 +4600,9 @@ func (s *Service) adminMetrics(ctx context.Context) (map[string]any, error) {
 				resourcesValue["ct_capacity"] = map[string]any{"cpu": cpuObservation.Capacity}
 				resourcesValue["cpu_pressure"] = pressure
 				ctCPU["capacity_vcpu"] = cpuObservation.Capacity
+				if cpuObservation.UsageCores != nil {
+					ctCPU["usage_cores"] = cpuObservation.UsageCores
+				}
 				ctCPU["pressure"] = pressure
 				ctCPU["startup_pressure"] = startupPressure
 				if startupPressure["verified"] != true {
