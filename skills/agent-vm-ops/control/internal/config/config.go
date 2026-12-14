@@ -95,6 +95,10 @@ type ManagementConfig struct {
 	// PublicMetricsOrigin enables CORS for the anonymous aggregate public
 	// metrics endpoint. Empty keeps CORS disabled.
 	PublicMetricsOrigins []string `json:"public_metrics_origins"`
+	// PublicMetricsOrigin is the deprecated single-origin spelling. It stays
+	// readable so a running installation can upgrade before rewriting its
+	// configuration; PublicMetricsOrigins wins when both are present.
+	PublicMetricsOrigin string `json:"public_metrics_origin,omitempty"`
 }
 
 type Config struct {
@@ -362,6 +366,12 @@ func (c ManagementConfig) Validate(webOnly bool) error {
 			return errors.New("config_invalid: management.public_metrics_origins must list HTTPS origins without a path")
 		}
 	}
+	if c.PublicMetricsOrigin != "" {
+		publicOrigin, publicErr := url.Parse(c.PublicMetricsOrigin)
+		if publicErr != nil || publicOrigin.Scheme != "https" || publicOrigin.Host == "" || strings.Contains(publicOrigin.Host, "*") || publicOrigin.User != nil || publicOrigin.Path != "" || publicOrigin.RawQuery != "" || publicOrigin.Fragment != "" {
+			return errors.New("config_invalid: management.public_metrics_origin must be one HTTPS origin without a path")
+		}
+	}
 	if err := validateOIDC(c); err != nil {
 		return err
 	}
@@ -502,6 +512,18 @@ func (c ManagementConfig) SessionTouchWindow() (time.Duration, bool) {
 		touch = *c.SessionTouchIntervalSeconds
 	}
 	return time.Duration(touch) * time.Second, true
+}
+
+// PublicMetricsAllowedOrigins resolves the origins the anonymous aggregate
+// answers, preferring the list and falling back to the deprecated single value.
+func (c ManagementConfig) PublicMetricsAllowedOrigins() []string {
+	if len(c.PublicMetricsOrigins) > 0 {
+		return c.PublicMetricsOrigins
+	}
+	if c.PublicMetricsOrigin != "" {
+		return []string{c.PublicMetricsOrigin}
+	}
+	return nil
 }
 
 func validateOIDC(c ManagementConfig) error {

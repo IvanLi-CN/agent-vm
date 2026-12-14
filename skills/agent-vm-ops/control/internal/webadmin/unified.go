@@ -257,16 +257,17 @@ func (server *UnifiedServer) servePublicMetrics(c *gin.Context) {
 
 func (server *UnifiedServer) writePublicMetricsCORS(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Add("Vary", "Origin")
-	if len(server.Config.PublicMetricsOrigins) == 0 {
+	configured := server.Config.PublicMetricsAllowedOrigins()
+	if len(configured) == 0 {
 		return
 	}
 	origins := request.Header.Values("Origin")
 	if len(origins) != 1 {
 		return
 	}
-	for _, configured := range server.Config.PublicMetricsOrigins {
-		if origins[0] == configured {
-			writer.Header().Set("Access-Control-Allow-Origin", configured)
+	for _, allowed := range configured {
+		if origins[0] == allowed {
+			writer.Header().Set("Access-Control-Allow-Origin", allowed)
 			return
 		}
 	}
